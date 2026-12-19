@@ -1492,7 +1492,7 @@ impl SizingOutline {
         nodes: &[(usize, (usize, usize, usize))],
         timelines: &[TimelineNode],
     ) -> seismic::GraphCensus {
-        if backend == BackendName::Cuda {
+        if matches!(backend, BackendName::Cuda | BackendName::Hip) {
             let launches: Vec<u64> = nodes
                 .iter()
                 .map(|&(idx, _)| u64::from(self.node_launches[idx].count_ones()))
@@ -1935,7 +1935,7 @@ impl SizingDraft {
                     let port_ranks: Vec<usize> =
                         self.ports.iter().map(|port| port.extents.len()).collect();
                     let mut heap_nodes = Vec::with_capacity(self.nodes.len());
-                    let mut node_census_shapes = Vec::with_capacity(if self.backend == BackendName::Cuda {
+                    let mut node_census_shapes = Vec::with_capacity(if matches!(self.backend, BackendName::Cuda | BackendName::Hip) {
                         0
                     } else {
                         self.nodes.len()
@@ -1955,7 +1955,7 @@ impl SizingDraft {
                                     0
                                 },
                         });
-                        if self.backend != BackendName::Cuda {
+                        if !matches!(self.backend, BackendName::Cuda | BackendName::Hip) {
                             node_census_shapes.push((node.shape.arguments, node.shape.words));
                         }
                         result_ranks.push(node.shape.result_ranks);
@@ -2381,7 +2381,7 @@ fn eval_concrete_node(
                 slot.insert(computed)
             }
         };
-        if backend == BackendName::Cuda {
+        if matches!(backend, BackendName::Cuda | BackendName::Hip) {
             let mut launch_mask = 0u64;
             for config in lconfigs.iter() {
                 let mask = eval_with_device(backend, |dev| {
@@ -2470,7 +2470,7 @@ impl SizingGroup {
             },
         );
         let has_owned_inputs = self.expected_ports.iter().any(|&(_, owned_input)| owned_input);
-        let recorded = if self.backend == BackendName::Cuda {
+        let recorded = if matches!(self.backend, BackendName::Cuda | BackendName::Hip) {
             let counts: Vec<u64> = self
                 .node_launches
                 .iter()
@@ -2684,7 +2684,7 @@ impl SizingBoundsDraft {
         {
             need.bytes = need.bytes.max(bytes);
         }
-        if self.group.backend == BackendName::Cuda {
+        if matches!(self.group.backend, BackendName::Cuda | BackendName::Hip) {
             self.group.node_launches[idx] |= active_launches;
         } else {
             self.group.node_launches[idx] = self.group.node_launches[idx].max(active_launches);

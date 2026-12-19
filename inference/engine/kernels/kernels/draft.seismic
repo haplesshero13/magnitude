@@ -94,6 +94,27 @@ native draft_rows for cuda from "cuda/draft_rows.cu":
         threads_per_threadgroup (256, 1, 1)
         shared_bytes (min(1, dense_bytes(CW) / 2) * (1 - min(1, dense_bytes(CW) / 4)) * (2 * (128 * 128 + 128 * 128)) + (1 - min(1, dense_bytes(CW) / 2) * (1 - min(1, dense_bytes(CW) / 4))) * (2 * (128 * 144 + packed(CW) * 10240) + packed(CW) * 2048))
 
+native draft_rows for hip from "hip/draft_rows.hip":
+    static (D)
+    where D % 64 == 0
+    scratch joined bytes (M * S * D * 4) when M * S > 16
+    launch draft_rows when M * S <= 16:
+        threadgroups (ceil_div(D, 32), M * S, 1)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (8 * D)
+    launch draft_rows_join when M * S > 16:
+        threadgroups (1, M * S, 1)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (8 * D)
+    launch draft_rows_gemm_small when M * S > 16 and M * S <= 64 and (dense_bytes(CW) != 2 or device.shared_bytes_per_group >= 73728):
+        threadgroups (ceil_div(D, 128), 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (min(1, dense_bytes(CW) / 2) * (1 - min(1, dense_bytes(CW) / 4)) * (3 * (64 * 128 + 128 * 128)) + (1 - min(1, dense_bytes(CW) / 2) * (1 - min(1, dense_bytes(CW) / 4))) * (3 * (64 * 144 + packed(CW) * 10240) + packed(CW) * 2048))
+    launch draft_rows_gemm when M * S > 64 or (M * S > 16 and dense_bytes(CW) == 2 and device.shared_bytes_per_group < 73728):
+        threadgroups (ceil_div(D, 128), ceil_div(M * S, 128), 1)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (min(1, dense_bytes(CW) / 2) * (1 - min(1, dense_bytes(CW) / 4)) * (2 * (128 * 128 + 128 * 128)) + (1 - min(1, dense_bytes(CW) / 2) * (1 - min(1, dense_bytes(CW) / 4))) * (2 * (128 * 144 + packed(CW) * 10240) + packed(CW) * 2048))
+
 native draft_rows for vulkan from "vulkan/draft_rows.comp":
     static (D)
     where form(EW, DECODED) == 1 and form(CW, DECODED) == 1
@@ -164,6 +185,11 @@ native readout_project_rows for metal from "metal/readout_project_rows.metal":
 # expert over the S rows it selects, read in 16-row tiles of the selection
 # (`projection::Gathered`).
 native readout_project_rows for cuda from "cuda/readout_project_rows.cu":
+    static (V, D, S, I, WS)
+    project dense single (weight) gathered token_rows
+    restate arithmetic SPLIT in [1, 2] default 1
+
+native readout_project_rows for hip from "hip/readout_project_rows.hip":
     static (V, D, S, I, WS)
     project dense single (weight) gathered token_rows
     restate arithmetic SPLIT in [1, 2] default 1

@@ -49,6 +49,9 @@ type MetalBoundWorkflow = driver::BoundWorkflowGraph<seismic_metal::Metal, Metal
 #[cfg(target_os = "macos")]
 type MetalAdmittedRun = crate::execution::AdmittedRun<seismic_metal::Metal, MetalExecutor>;
 
+pub(crate) mod hip;
+pub(crate) use hip::{HipOpened, hip_address, hip_buffer};
+
 #[cfg(not(target_os = "macos"))]
 pub(crate) mod vulkan;
 #[cfg(not(target_os = "macos"))]
@@ -68,6 +71,8 @@ pub(crate) enum OpenedKind {
     #[cfg(target_os = "macos")]
     Metal(Arc<MetalOpened>),
     Cuda(Arc<CudaOpened>),
+    /// Native-only: AMD ROCm/HIP backend with no planned IR route.
+    Hip(Arc<HipOpened>),
     /// Native-only: no planned route (Vulkan backend spec §9).
     #[cfg(not(target_os = "macos"))]
     Vulkan(Arc<VulkanOpened>),
@@ -245,6 +250,7 @@ pub fn unmeasured_graph_cost(backend: seismic_lang::registry::BackendName) -> Gr
     use seismic_lang::registry::BackendName;
     match backend {
         BackendName::Cuda => seismic_cuda::UNMEASURED_GRAPH_COST,
+        BackendName::Hip => seismic_hip::UNMEASURED_GRAPH_COST,
         #[cfg(not(target_os = "macos"))]
         BackendName::Vulkan => seismic_vulkan::UNMEASURED_GRAPH_COST,
         #[cfg(target_os = "macos")]
@@ -365,6 +371,25 @@ pub(crate) fn open(
             )));
             (kind, DevicePrograms::Cuda { cuda, cuda_ptx })
         }
+        ExecutorSelector::Hip { uuid } => {
+            let opened = HipOpened::open(uuid, selector, memory.clone())?;
+            let hip = DeviceFormer::new(
+                seismic_hip::toolchain::HipToolchain::new(
+                    opened.service().clone(),
+                    opened.info().gcn_arch_name.clone(),
+                ),
+                &store,
+            );
+            graph_cost = match given {
+                Some(cost) => {
+                    opened.service().set_graph_cost(cost);
+                    cost
+                }
+                None => seismic_hip::graph_cost(opened.service(), hip.programs())
+                    .map_err(open_error)?,
+            };
+            (OpenedKind::Hip(Arc::new(opened)), DevicePrograms::Hip { hip })
+        }
         #[cfg(not(target_os = "macos"))]
         ExecutorSelector::Vulkan { uuid } => {
             // What the measurement job stored of its probes, keyed by the
@@ -395,6 +420,9 @@ pub(crate) fn open(
         }
         OpenedKind::Cuda(opened) => {
             seismic_lang::device::DeviceProperties::Cuda(opened.device_description().device_info().properties)
+        }
+        OpenedKind::Hip(opened) => {
+            seismic_lang::device::DeviceProperties::Hip(opened.info().properties)
         }
         #[cfg(not(target_os = "macos"))]
         OpenedKind::Vulkan(opened) => seismic_lang::device::DeviceProperties::Vulkan(*opened.service().properties()),
@@ -470,6 +498,9 @@ pub(crate) enum DevicePrograms {
         cuda: DeviceFormer<seismic_cuda::toolchain::CudaToolchain>,
         cuda_ptx: DeviceFormer<seismic_cuda::toolchain::CudaPtxToolchain>,
     },
+    Hip {
+        hip: DeviceFormer<seismic_hip::toolchain::HipToolchain>,
+    },
     #[cfg(not(target_os = "macos"))]
     Vulkan {
         vulkan: DeviceFormer<seismic_vulkan::toolchain::VulkanToolchain>,
@@ -489,6 +520,7 @@ impl DevicePrograms {
             #[cfg(target_os = "macos")]
             Self::Metal { metal } => metal.staff(workers),
             Self::Cuda { cuda, .. } => cuda.staff(workers),
+            Self::Hip { hip } => hip.staff(workers),
             #[cfg(not(target_os = "macos"))]
             Self::Vulkan { vulkan } => vulkan.staff(workers),
         }
@@ -502,6 +534,7 @@ impl DevicePrograms {
             #[cfg(target_os = "macos")]
             Self::Metal { metal } => metal.workers(),
             Self::Cuda { cuda, .. } => cuda.workers(),
+            Self::Hip { hip } => hip.workers(),
             #[cfg(not(target_os = "macos"))]
             Self::Vulkan { vulkan } => vulkan.workers(),
         }
@@ -517,6 +550,7 @@ impl DevicePrograms {
             #[cfg(target_os = "macos")]
             Self::Metal { metal } => Some(metal.toolchain().identity()),
             Self::Cuda { cuda, .. } => Some(cuda.toolchain().identity()),
+            Self::Hip { hip } => Some(hip.toolchain().identity()),
             #[cfg(not(target_os = "macos"))]
             Self::Vulkan { vulkan } => Some(vulkan.toolchain().identity()),
         }
@@ -530,6 +564,7 @@ impl DevicePrograms {
             #[cfg(target_os = "macos")]
             Self::Metal { metal } => metal.programs_formed(),
             Self::Cuda { cuda, cuda_ptx } => [cuda.programs_formed(), cuda_ptx.programs_formed()].into_iter().sum(),
+            Self::Hip { hip } => hip.programs_formed(),
             #[cfg(not(target_os = "macos"))]
             Self::Vulkan { vulkan } => vulkan.programs_formed(),
         }
@@ -546,6 +581,7 @@ impl DevicePrograms {
                 cuda.clear_stored();
                 cuda_ptx.clear_stored();
             }
+            Self::Hip { hip } => hip.clear_stored(),
             #[cfg(not(target_os = "macos"))]
             Self::Vulkan { vulkan } => vulkan.clear_stored(),
         }
@@ -563,6 +599,7 @@ impl DevicePrograms {
                 cuda.clear_compiled();
                 cuda_ptx.clear_compiled();
             }
+            Self::Hip { hip } => hip.clear_compiled(),
             #[cfg(not(target_os = "macos"))]
             Self::Vulkan { vulkan } => vulkan.clear_compiled(),
         }
@@ -582,6 +619,7 @@ impl DevicePrograms {
             #[cfg(target_os = "macos")]
             Self::Metal { metal } => keyed(&|source| metal.keyed(source)),
             Self::Cuda { cuda, .. } => keyed(&|source| cuda.keyed(source)),
+            Self::Hip { hip } => keyed(&|source| hip.keyed(source)),
             #[cfg(not(target_os = "macos"))]
             Self::Vulkan { vulkan } => keyed(&|source| vulkan.keyed(source)),
         }
@@ -599,6 +637,7 @@ impl DevicePrograms {
             #[cfg(target_os = "macos")]
             Self::Metal { metal } => metal.class(sources),
             Self::Cuda { cuda, .. } => cuda.class(sources),
+            Self::Hip { hip } => hip.class(sources),
             #[cfg(not(target_os = "macos"))]
             Self::Vulkan { vulkan } => vulkan.class(sources),
         }
@@ -612,6 +651,7 @@ impl DevicePrograms {
             #[cfg(target_os = "macos")]
             Self::Metal { metal } => metal.compiled(),
             Self::Cuda { cuda, .. } => cuda.compiled(),
+            Self::Hip { hip } => hip.compiled(),
             #[cfg(not(target_os = "macos"))]
             Self::Vulkan { vulkan } => vulkan.compiled(),
         }
@@ -640,6 +680,13 @@ impl DevicePrograms {
             unreachable!("a CUDA device forms CUDA programs");
         };
         cuda
+    }
+
+    pub(crate) fn hip(&self) -> &ProgramFormer<seismic_hip::toolchain::HipToolchain> {
+        let Self::Hip { hip } = self else {
+            unreachable!("a HIP device forms HIP programs");
+        };
+        hip
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -725,6 +772,10 @@ impl DeviceInner {
                 drop(opened.service().drain_host_gated_flights());
                 Ok(())
             }
+            OpenedKind::Hip(opened) => {
+                drop(opened.service().drain_host_gated_flights());
+                Ok(())
+            }
             OpenedKind::Cpu(_) => Ok(()),
             #[cfg(target_os = "macos")]
             OpenedKind::Metal(_) => Ok(()),
@@ -746,6 +797,21 @@ impl OpenedKind {
     pub(crate) fn cuda_free(&self) -> Option<Result<u64, ObservationError>> {
         match self {
             Self::Cuda(device) => Some(
+                device
+                    .service()
+                    .memory_info()
+                    .map(|info| info.free_bytes)
+                    .map_err(|error| ObservationError::Failed(error.to_string())),
+            ),
+            _ => None,
+        }
+    }
+
+    /// A HIP executor's free memory (`hipMemGetInfo`); `None` on every other
+    /// backend.
+    pub(crate) fn hip_free(&self) -> Option<Result<u64, ObservationError>> {
+        match self {
+            Self::Hip(device) => Some(
                 device
                     .service()
                     .memory_info()
@@ -785,6 +851,11 @@ impl OpenedKind {
             Self::Cuda(device) => {
                 WorkflowDraftKind::Cuda(driver::WorkflowGraphDraft::new(device.clone(), charges.clone()))
             }
+            Self::Hip(_) => {
+                return Err(WorkflowError::PlannedRouteUnavailable {
+                    backend: seismic_lang::registry::BackendName::Hip,
+                });
+            }
             #[cfg(not(target_os = "macos"))]
             Self::Vulkan(_) => {
                 return Err(WorkflowError::PlannedRouteUnavailable {
@@ -800,6 +871,7 @@ impl OpenedKind {
             #[cfg(target_os = "macos")]
             Self::Metal(device) => driver::opened_capability_summaries(device),
             Self::Cuda(device) => driver::opened_capability_summaries(device),
+            Self::Hip(_) => Vec::new(),
             #[cfg(not(target_os = "macos"))]
             Self::Vulkan(_) => Vec::new(),
         }
@@ -811,6 +883,7 @@ impl OpenedKind {
             #[cfg(target_os = "macos")]
             Self::Metal(device) => device.identity(),
             Self::Cuda(device) => device.identity(),
+            Self::Hip(device) => device.identity(),
             #[cfg(not(target_os = "macos"))]
             Self::Vulkan(device) => device.identity(),
         }
@@ -821,6 +894,7 @@ impl OpenedKind {
     pub(crate) fn last_level_cache_bytes(&self) -> Option<u64> {
         match self {
             Self::Cuda(device) => Some(device.device_description().device_info().properties.l2_bytes.get()),
+            Self::Hip(device) => Some(device.info().properties.l2_bytes.get()),
             _ => None,
         }
     }
@@ -854,6 +928,13 @@ impl OpenedKind {
                 format!(
                     "cuda;sm {};multiprocessors {};driver {}",
                     info.compute_capability, info.properties.units.get(), info.driver_api
+                )
+            }
+            Self::Hip(device) => {
+                let info = device.info();
+                format!(
+                    "hip;arch {};units {};driver {}",
+                    info.gcn_arch_name, info.properties.units.get(), info.driver_version
                 )
             }
             // A driver update changes the key (§7.5).
@@ -898,6 +979,11 @@ impl OpenedKind {
                         .representations
                         .contains(&representation)
             }
+            // Direct native kernels own raw storage, as on Metal and Vulkan.
+            Self::Hip(_) => {
+                let _ = seismic_lang::registry::representation_info(representation);
+                true
+            }
             // Direct native kernels own raw storage, as on Metal.
             #[cfg(not(target_os = "macos"))]
             Self::Vulkan(_) => {
@@ -923,6 +1009,7 @@ impl OpenedKind {
             #[cfg(target_os = "macos")]
             Self::Metal(device) => device.allocate_contract(charge, bytes, alignment, access),
             Self::Cuda(device) => device.allocate_contract(charge, bytes, alignment, access),
+            Self::Hip(device) => device.allocate_contract(charge, bytes, alignment, access),
             #[cfg(not(target_os = "macos"))]
             Self::Vulkan(device) => device.allocate_contract(charge, bytes, alignment, access),
         }
@@ -943,6 +1030,9 @@ impl OpenedKind {
         access: Arc<driver::AccessGroup>,
         fill: seismic_memory::SlabFill,
     ) -> Result<Arc<driver::Allocation>, ExecutionError> {
+        if let Self::Hip(device) = self {
+            return device.allocate_block(kinds, bytes, entry, access, fill);
+        }
         #[cfg(not(target_os = "macos"))]
         if let Self::Vulkan(device) = self {
             return device.allocate_block(kinds, bytes, entry, access, fill);
@@ -958,6 +1048,7 @@ impl OpenedKind {
             Self::Cuda(device) => {
                 device.allocate_block(kind, bytes, access.clone(), |service| service.allocate_block(kind, bytes, entry, fill))
             }
+            Self::Hip(_) => unreachable!("HIP handles kinds directly above"),
             #[cfg(not(target_os = "macos"))]
             Self::Vulkan(_) => unreachable!("Vulkan handles kinds directly above"),
         };
@@ -1030,6 +1121,7 @@ impl OpenedKind {
             Self::Cuda(_) => {
                 driver::typed_buffer::<seismic_cuda::Cuda, CudaExecutor>(allocation).pointer() + offset
             }
+            Self::Hip(_) => hip_address(allocation, offset),
             #[cfg(not(target_os = "macos"))]
             Self::Vulkan(_) => vulkan_address(allocation, offset),
         }
@@ -1075,8 +1167,9 @@ impl OpenedKind {
                 options,
             )
             .map(PreparedKind::Cuda),
+            Self::Hip(_) => Err(planned_route_unavailable(seismic_lang::registry::BackendName::Hip)),
             #[cfg(not(target_os = "macos"))]
-            Self::Vulkan(_) => Err(planned_route_unavailable()),
+            Self::Vulkan(_) => Err(planned_route_unavailable(seismic_lang::registry::BackendName::Vulkan)),
         }
     }
 
@@ -1128,20 +1221,20 @@ impl OpenedKind {
                 options,
             )
             .map(|(campaign, kernel)| (FeedbackKind::Cuda(campaign), PreparedKind::Cuda(kernel))),
+            Self::Hip(_) => Err(planned_route_unavailable(seismic_lang::registry::BackendName::Hip)),
             #[cfg(not(target_os = "macos"))]
-            Self::Vulkan(_) => Err(planned_route_unavailable()),
+            Self::Vulkan(_) => Err(planned_route_unavailable(seismic_lang::registry::BackendName::Vulkan)),
         }
     }
 }
 
 /// The typed preparation-time refusal of planned operations on a
 /// native-only backend (§9.2).
-#[cfg(not(target_os = "macos"))]
-fn planned_route_unavailable() -> crate::api::kernel::PrepareError {
+fn planned_route_unavailable(
+    backend: seismic_lang::registry::BackendName,
+) -> crate::api::kernel::PrepareError {
     crate::api::kernel::PrepareError::Preparation(
-        seismic_compiler::errors::PreparationError::PlannedRouteUnavailable {
-            backend: seismic_lang::registry::BackendName::Vulkan,
-        },
+        seismic_compiler::errors::PreparationError::PlannedRouteUnavailable { backend },
     )
 }
 

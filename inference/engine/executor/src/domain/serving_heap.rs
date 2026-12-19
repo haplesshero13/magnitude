@@ -1645,7 +1645,7 @@ impl<F: ProgramFamily> ExecutorDomain<F> {
                 .is_some_and(|plan| plan.placer() == crate::planning::Placer::Bank)
         {
             let backend = self.execution_backend();
-            if backend == seismic::BackendName::Cuda {
+            if matches!(backend, seismic::BackendName::Cuda | seismic::BackendName::Hip) {
                 return Ok(BankStep::Deferred);
             }
             if backend == seismic::BackendName::Metal {

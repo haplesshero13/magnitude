@@ -212,7 +212,10 @@ impl Devices {
             #[cfg(target_os = "macos")]
             ExecutorSelector::Vulkan { .. } => unreachable!("this build discovers no Vulkan executor"),
             // Their backends declare no probes.
-            ExecutorSelector::HostCpu | ExecutorSelector::Metal { .. } | ExecutorSelector::Cuda { .. } => {
+            ExecutorSelector::HostCpu
+            | ExecutorSelector::Metal { .. }
+            | ExecutorSelector::Cuda { .. }
+            | ExecutorSelector::Hip { .. } => {
                 Ok(crate::probes::ProbeRun::default())
             }
         }
@@ -285,13 +288,19 @@ impl Devices {
                     .resolve(device.info().selector())
                     .is_some_and(|executor| executor.id() == of)
             })
-            .filter_map(|device| device.kind.cuda_free())
-            .reduce(|a, b| match (a, b) {
-                (Ok(a), Ok(b)) => Ok(a.min(b)),
-                (Err(error), _) | (_, Err(error)) => Err(error),
+            .filter_map(|device| {
+                device
+                    .kind
+                    .cuda_free()
+                    .map(|res| (res, ReportedBy::CudaFree))
+                    .or_else(|| device.kind.hip_free().map(|res| (res, ReportedBy::HipFree)))
+            })
+            .reduce(|(a, by), (b, _)| match (a, b) {
+                (Ok(a), Ok(b)) => (Ok(a.min(b)), by),
+                (Err(error), _) | (_, Err(error)) => (Err(error), by),
             });
         let mut grants = Vec::new();
-        if let Some(free) = free {
+        if let Some((free, reported_by)) = free {
             let executor = topology.executor(of).expect("opened executor belongs to topology");
             let memory = topology
                 .physical_device(executor.physical())
@@ -304,7 +313,7 @@ impl Devices {
                             .grant()
                             .is_some_and(|grant| grant.kind == seismic_topology::GrantKind::DeviceOpened)
                 }) {
-                    grants.push((path.id(), free.clone().map(|value| Reported::new(value, ReportedBy::CudaFree))));
+                    grants.push((path.id(), free.clone().map(|value| Reported::new(value, reported_by))));
                 }
             }
         }

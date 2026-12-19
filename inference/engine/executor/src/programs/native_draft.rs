@@ -2111,7 +2111,7 @@ fn conditioning_scratch_spec(
     hidden: u64,
     classes: &[DraftGraphClass],
 ) -> Option<(Element, u64, u64)> {
-    if backend != BackendName::Cuda {
+    if !matches!(backend, BackendName::Cuda | BackendName::Hip) {
         return None;
     }
     let rows = classes

@@ -38,6 +38,8 @@ pub(crate) enum Dialect {
     Metal(MetalFeatures),
     /// CUDA C++, with the device's fact macros.
     Cuda(CudaFeatures),
+    /// HIP C++, with the device's fact macros.
+    Hip(HipFeatures),
     /// GLSL 4.60 compute for Vulkan 1.3, with the device's feature macros.
     /// Vulkan is not built on macOS; its prefix still renders in tests there.
     #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
@@ -50,6 +52,7 @@ impl Dialect {
         match self {
             Self::Metal(_) => registry::BackendName::Metal,
             Self::Cuda(_) => registry::BackendName::Cuda,
+            Self::Hip(_) => registry::BackendName::Hip,
             #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
             Self::Vulkan(_) => registry::BackendName::Vulkan,
         }
@@ -61,6 +64,7 @@ impl Dialect {
         match self {
             Self::Metal(features) => features.device,
             Self::Cuda(features) => features.device,
+            Self::Hip(features) => features.device,
             #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
             Self::Vulkan(features) => features.device,
         }
@@ -152,11 +156,43 @@ fn cuda_header(features: CudaFeatures) -> String {
     header
 }
 
+/// The HIP device facts a native source reads as `SEISMIC_DEVICE_*` (and
+/// `SEISMIC_MULTIPROCESSORS`), from the opened device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HipFeatures {
+    pub(crate) device: seismic_lang::device::UniversalGpuProperties,
+}
+
+impl HipFeatures {
+    pub(crate) fn of(properties: &seismic_lang::device::hip::Properties) -> Self {
+        Self {
+            device: seismic_lang::device::UniversalGpuProperties::of(properties),
+        }
+    }
+
+    pub(crate) fn unopened() -> Self {
+        Self {
+            device: seismic_lang::device::UniversalGpuProperties::floor(
+                registry::BackendName::Hip,
+            ),
+        }
+    }
+}
+
+fn hip_header(features: HipFeatures) -> String {
+    let mut header = String::from(HIP_HELPERS);
+    header.push_str(&format!(
+        "#define SEISMIC_MULTIPROCESSORS {}\n",
+        features.device.units
+    ));
+    header
+}
+
 /// A 64-bit constant in the dialect's syntax.
 fn literal(dialect: Dialect, value: u64) -> String {
     match dialect {
         Dialect::Metal(_) => format!("((ulong){value})"),
-        Dialect::Cuda(_) => format!("((unsigned long long){value})"),
+        Dialect::Cuda(_) | Dialect::Hip(_) => format!("((unsigned long long){value})"),
         #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
         Dialect::Vulkan(_) => format!("uint64_t({value}ul)"),
     }
@@ -168,7 +204,7 @@ fn literal(dialect: Dialect, value: u64) -> String {
 /// below 2^16 in 32-bit arithmetic (`seismic_quotient`).
 fn quotient(dialect: Dialect, numerator: &str, divisor: u64) -> String {
     match dialect {
-        Dialect::Metal(_) | Dialect::Cuda(_) => format!("(({numerator}) / {divisor})"),
+        Dialect::Metal(_) | Dialect::Cuda(_) | Dialect::Hip(_) => format!("(({numerator}) / {divisor})"),
         #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
         Dialect::Vulkan(_) => {
             assert!(
@@ -518,10 +554,10 @@ fn render_owner_handle(
     // A slab or record port's buffer is its address table: its handle is `SlabOut`, whose regions
     // and rows are handles.
     match (dialect, address_table) {
-        (Dialect::Cuda(_), false) => out.push_str(&format!(
+        (Dialect::Cuda(_) | Dialect::Hip(_), false) => out.push_str(&format!(
             "#define {expression} element::abi_out<ELEMENT_OF({element_prefix})>(seismic_buffer_{buffer})\n"
         )),
-        (Dialect::Cuda(_), true) => out.push_str(&format!(
+        (Dialect::Cuda(_) | Dialect::Hip(_), true) => out.push_str(&format!(
             "#define {expression} element::abi_slab_out<ELEMENT_OF({element_prefix})>(seismic_buffer_{buffer})\n"
         )),
         (Dialect::Metal(_), false) => out.push_str(&format!(
@@ -614,6 +650,7 @@ fn render_source_with(
     let mut prefix = match dialect {
         Dialect::Metal(features) => metal_header(features),
         Dialect::Cuda(features) => cuda_header(features),
+        Dialect::Hip(features) => hip_header(features),
         #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
         Dialect::Vulkan(features) => {
             // The conversions' tile rows as a signed literal, for the
@@ -961,7 +998,7 @@ fn render_source_with(
         "#define SEISMIC_BUFFER_SCALAR_RESULTS {}\n",
         buffer + 1
     ));
-    if matches!(dialect, Dialect::Cuda(_)) {
+    if matches!(dialect, Dialect::Cuda(_) | Dialect::Hip(_)) {
         prefix.push_str(&format!(
             "struct seismic_words_t {{ unsigned long long w[{}]; }};\n#define seismic_words (seismic_words_value.w)\n",
             word.max(1)
@@ -993,12 +1030,12 @@ fn render_source_with(
         .filter(|ordinal| {
             implementation.backend.authors_written_grid_blocks() && implementation.launches[*ordinal].grid.is_some()
         });
-    if let (Dialect::Cuda(_), Some(_)) = (dialect, written) {
+    if let (Dialect::Cuda(_) | Dialect::Hip(_), Some(_)) = (dialect, written) {
         prefix.push_str(WRITTEN_GRID_BLOCK);
     }
     debug_assert_eq!(word, word_count(schema) + emitted_words(implementation) + runtime_parameters.len());
     constant_macros(&mut prefix, asset);
-    if matches!(dialect, Dialect::Cuda(_)) {
+    if matches!(dialect, Dialect::Cuda(_) | Dialect::Hip(_)) {
         let tensors = schema.parameters().iter().filter_map(|parameter| match &parameter.kind {
             ParameterKind::Tensor { representation, .. } => Some(*representation),
             ParameterKind::Scalar { .. } | ParameterKind::Index { .. } | ParameterKind::Range { .. } => None,
@@ -1006,7 +1043,7 @@ fn render_source_with(
         render_tables_read(&mut prefix, bindings.iter().map(|(_, representation)| representation).chain(tensors));
     }
     prefix.push_str(asset.text);
-    if let (Dialect::Cuda(_), Some(ordinal)) = (dialect, written) {
+    if let (Dialect::Cuda(_) | Dialect::Hip(_), Some(ordinal)) = (dialect, written) {
         written_grid_loop(
             &mut prefix,
             schema,
@@ -1202,6 +1239,7 @@ fn render_tables_read(out: &mut String, representations: impl Iterator<Item = Re
 /// primitives (tensor-core MMA, `ldmatrix`, `cp.async`, non-coherent loads,
 /// L2 prefetch, warp shuffles and reductions, `dp4a`).
 const CUDA_HELPERS: &str = include_str!("cuda_prelude.cuh");
+const HIP_HELPERS: &str = include_str!("hip_prelude.cuh");
 
 /// The ABI of one tensor parameter or result: its storage macros, extents,
 /// strides and, for a row layout, its row geometry.

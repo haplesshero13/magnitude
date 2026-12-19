@@ -107,6 +107,7 @@ enum TransferKind {
     /// `done` is the last batch's value.
     Cpu { done: AtomicU64 },
     Cuda(seismic_cuda::transfer::TransferQueue),
+    Hip(seismic_hip::transfer::TransferQueue),
     #[cfg(not(target_os = "macos"))]
     Vulkan(Arc<seismic_vulkan::transfer::TransferQueue>),
 }
@@ -126,6 +127,7 @@ impl Queue {
         match &self.kind {
             TransferKind::Cpu { done } => Ok(done.load(Ordering::Acquire) >= value),
             TransferKind::Cuda(queue) => queue.completed(value as u32),
+            TransferKind::Hip(queue) => queue.completed(value as u32),
             #[cfg(not(target_os = "macos"))]
             TransferKind::Vulkan(queue) => queue.reached(value),
         }
@@ -137,6 +139,7 @@ impl Queue {
         match &self.kind {
             TransferKind::Cpu { .. } => self.completed(value),
             TransferKind::Cuda(queue) => queue.wait(value as u32, timeout),
+            TransferKind::Hip(queue) => queue.wait(value as u32, timeout),
             #[cfg(not(target_os = "macos"))]
             TransferKind::Vulkan(queue) => queue.wait(value, timeout),
         }
@@ -192,6 +195,13 @@ enum TransferSyncHandle {
     },
     /// CUDA compute-stream completion event retained inside `RouteSubmission`.
     CudaSubmission(Arc<RouteSubmission>),
+    /// HIP transfer-stream completion event (and optional backing queue for host wait).
+    Hip {
+        event: Option<Arc<seismic_hip::PooledEvent>>,
+        queue: Option<Arc<Queue>>,
+    },
+    /// HIP compute-stream completion event retained inside `RouteSubmission`.
+    HipSubmission(Arc<RouteSubmission>),
     /// Metal 64-bit monotonic `MTLSharedEvent` shared across compute/blit/host.
     #[cfg(target_os = "macos")]
     Metal(Arc<seismic_metal::SharedEvent>),
@@ -232,11 +242,15 @@ impl TransferSync {
     /// [`FenceCapability::DeviceAndHost`].
     pub fn timeline_point(&self) -> TimelinePoint {
         let capability = match &self.handle {
-            TransferSyncHandle::Cpu(_) | TransferSyncHandle::Cuda { event: None, .. } => {
+            TransferSyncHandle::Cpu(_)
+            | TransferSyncHandle::Cuda { event: None, .. }
+            | TransferSyncHandle::Hip { event: None, .. } => {
                 FenceCapability::HostOnly
             }
             TransferSyncHandle::Cuda { event: Some(_), .. }
-            | TransferSyncHandle::CudaSubmission(_) => FenceCapability::DeviceAndHost,
+            | TransferSyncHandle::CudaSubmission(_)
+            | TransferSyncHandle::Hip { event: Some(_), .. }
+            | TransferSyncHandle::HipSubmission(_) => FenceCapability::DeviceAndHost,
             #[cfg(target_os = "macos")]
             TransferSyncHandle::Metal(_) => FenceCapability::DeviceAndHost,
             #[cfg(not(target_os = "macos"))]
@@ -281,7 +295,9 @@ impl TransferSync {
         match (&device.kind, &self.handle) {
             (OpenedKind::Cpu(_), TransferSyncHandle::Cpu(_)) => Ok(()),
             (OpenedKind::Cuda(_), TransferSyncHandle::Cuda { event: Some(_), .. })
-            | (OpenedKind::Cuda(_), TransferSyncHandle::CudaSubmission(_)) => Ok(()),
+            | (OpenedKind::Cuda(_), TransferSyncHandle::CudaSubmission(_))
+            | (OpenedKind::Hip(_), TransferSyncHandle::Hip { event: Some(_), .. })
+            | (OpenedKind::Hip(_), TransferSyncHandle::HipSubmission(_)) => Ok(()),
             #[cfg(target_os = "macos")]
             (OpenedKind::Metal(_), TransferSyncHandle::Metal(_)) => Ok(()),
             #[cfg(not(target_os = "macos"))]
@@ -327,6 +343,14 @@ impl TransferSync {
                     value,
                 },
                 handle: TransferSyncHandle::CudaSubmission(Arc::clone(route)),
+            },
+            Committed::Hip(_) => Self {
+                id: TransferSyncId {
+                    device_id,
+                    producer_queue_id,
+                    value,
+                },
+                handle: TransferSyncHandle::HipSubmission(Arc::clone(route)),
             },
             #[cfg(target_os = "macos")]
             Committed::Metal(_) => Self {
@@ -395,6 +419,17 @@ impl TransferSync {
             TransferSyncHandle::Cuda { event, .. } => event.clone(),
             TransferSyncHandle::CudaSubmission(route) => match route.committed() {
                 Committed::Cuda(sub) => Some(sub.completion_event_arc()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub(super) fn hip_event(&self) -> Option<Arc<seismic_hip::PooledEvent>> {
+        match &self.handle {
+            TransferSyncHandle::Hip { event, .. } => event.clone(),
+            TransferSyncHandle::HipSubmission(route) => match route.committed() {
+                Committed::Hip(sub) => Some(sub.completion_event_arc()),
                 _ => None,
             },
             _ => None,
@@ -475,6 +510,16 @@ impl TimelineObserver for TransferSync {
             TransferSyncHandle::CudaSubmission(route) => {
                 route.completed().map_err(|e| FenceError::Faulted(e.to_string()))
             }
+            TransferSyncHandle::Hip { queue: Some(q), .. } => {
+                q.completed(point.value).map_err(|e| FenceError::Faulted(e.to_string()))
+            }
+            TransferSyncHandle::Hip { event: Some(ev), queue: None } => {
+                ev.query().map_err(|e| FenceError::Faulted(e.to_string()))
+            }
+            TransferSyncHandle::Hip { event: None, queue: None } => Ok(false),
+            TransferSyncHandle::HipSubmission(route) => {
+                route.completed().map_err(|e| FenceError::Faulted(e.to_string()))
+            }
             #[cfg(target_os = "macos")]
             TransferSyncHandle::Metal(event) => Ok(event.value() >= point.value),
             #[cfg(not(target_os = "macos"))]
@@ -514,6 +559,21 @@ impl TimelineObserver for TransferSync {
             }
             TransferSyncHandle::Cuda { event: None, queue: None } => Ok(false),
             TransferSyncHandle::CudaSubmission(route) => {
+                if route.completed().map_err(|e| FenceError::Faulted(e.to_string()))? {
+                    return Ok(true);
+                }
+                route.ended().map_err(|e| FenceError::Faulted(e.to_string()))?;
+                Ok(true)
+            }
+            TransferSyncHandle::Hip { queue: Some(q), .. } => {
+                q.wait(point.value, timeout).map_err(|e| FenceError::Faulted(e.to_string()))
+            }
+            TransferSyncHandle::Hip { event: Some(ev), queue: None } => {
+                ev.synchronize().map_err(|e| FenceError::Faulted(e.to_string()))?;
+                Ok(true)
+            }
+            TransferSyncHandle::Hip { event: None, queue: None } => Ok(false),
+            TransferSyncHandle::HipSubmission(route) => {
                 if route.completed().map_err(|e| FenceError::Faulted(e.to_string()))? {
                     return Ok(true);
                 }
@@ -578,6 +638,14 @@ impl TransferInner {
                     seismic_cuda::transfer::TransferQueue::new_high_priority(opened.service())
                 } else {
                     seismic_cuda::transfer::TransferQueue::new(opened.service())
+                }
+                .map_err(TransferError::Execution)?,
+            ),
+            OpenedKind::Hip(opened) => TransferKind::Hip(
+                if high_priority {
+                    seismic_hip::transfer::TransferQueue::new_high_priority(opened.service())
+                } else {
+                    seismic_hip::transfer::TransferQueue::new(opened.service())
                 }
                 .map_err(TransferError::Execution)?,
             ),
@@ -732,6 +800,85 @@ impl TransferInner {
         Ok((value, sync))
     }
 
+    pub(crate) fn enqueue_hip_kernel_batch(
+        &self,
+        kernel_device_id: u64,
+        wait_fences: &[&TransferSync],
+        access: &[(Arc<crate::driver::Allocation>, bool)],
+        f: impl FnOnce(
+            &seismic_hip::transfer::TransferQueue,
+            u32,
+            &[Arc<seismic_hip::PooledEvent>],
+            bool,
+        ) -> Result<Option<Arc<seismic_hip::PooledEvent>>, seismic_hip::transfer::CopyError>,
+    ) -> Result<(u64, TransferSync), TransferError> {
+        seismic_memory::assert_blocking_allocation_allowed("TransferInner::enqueue_hip_kernel_batch");
+        if self.device.device_id() != kernel_device_id {
+            return Err(TransferError::RefusedBeforeIssue(ExecutionError::SubmissionFailed(format!(
+                "enqueue_many_into_transfer device mismatch: transfer device {} != kernel device {}",
+                self.device.device_id(),
+                kernel_device_id
+            ))));
+        }
+        for fence in wait_fences {
+            fence
+                .validate_for_device(&self.device)
+                .map_err(TransferError::RefusedBeforeIssue)?;
+        }
+        let wait_events: Vec<Arc<seismic_hip::PooledEvent>> = wait_fences
+            .iter()
+            .map(|fence| {
+                fence.hip_event().ok_or_else(|| {
+                    TransferError::RefusedBeforeIssue(ExecutionError::SubmissionFailed(format!(
+                        "enqueue_many_into_transfer wait fence {:?} carries no HIP event",
+                        fence.id()
+                    )))
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        let permits = access
+            .iter()
+            .map(|(allocation, write)| allocation.acquire_for_device(*write))
+            .collect::<Vec<_>>();
+        let _issuing = self.issuing.lock().expect("transfer queue lock is never poisoned");
+        let TransferKind::Hip(queue) = &self.queue.kind else {
+            drop(permits);
+            return Err(TransferError::RefusedBeforeIssue(ExecutionError::SubmissionFailed(
+                "enqueue_many_into_transfer requires a HIP transfer queue".into(),
+            )));
+        };
+        let value = self.next.load(Ordering::Relaxed);
+        let outcome = f(queue, value as u32, &wait_events, true);
+        let hip_event = match self.handle_hip_copy_outcome(outcome, value, access) {
+            Ok(event) => event,
+            Err(err) => {
+                drop(permits);
+                return Err(err);
+            }
+        };
+        self.next.store(value + 1, Ordering::Relaxed);
+        let fence: Arc<dyn DeviceCompletion> = Arc::new(BatchFence {
+            queue: self.queue.clone(),
+            value,
+        });
+        for (allocation, write) in access {
+            allocation.record_device_use(DeviceQueue::Transfer(self.queue_id), fence.clone(), *write);
+        }
+        drop(permits);
+        let sync = TransferSync {
+            id: TransferSyncId {
+                device_id: self.device.device_id(),
+                producer_queue_id: self.producer_queue_id,
+                value,
+            },
+            handle: TransferSyncHandle::Hip {
+                event: hip_event,
+                queue: Some(Arc::clone(&self.queue)),
+            },
+        };
+        Ok((value, sync))
+    }
+
     /// Raise `gate` to `value` once all previously queued copies on this
     /// transfer queue have landed. On non-Windows CUDA this emits
     /// `cuStreamWriteValue32` directly on the copy stream (zero host wait on
@@ -802,6 +949,36 @@ impl TransferInner {
                 // `decode-dma-reactor`. Check the host-mapped completion word
                 // lock-free first; only invoke direct `cuStreamSynchronize` (no
                 // `cuEventCreate`/`cuEventDestroy_v2`) when copies are still in flight.
+                let latest = self.next.load(Ordering::Acquire).saturating_sub(1);
+                if latest > 0 && !queue.completed(latest as u32).map_err(TransferError::Execution)? {
+                    queue.synchronize().map_err(TransferError::Execution)?;
+                }
+                gate.signal(value).map_err(TransferError::Execution)
+            }
+            #[cfg(not(target_os = "windows"))]
+            (TransferKind::Hip(queue), super::timeline::TimelineKind::Hip(sides)) => {
+                let _issuing = self.issuing.lock().expect("transfer queue lock is never poisoned");
+                let wait_events: Vec<Arc<seismic_hip::PooledEvent>> = wait_fences
+                    .iter()
+                    .map(|fence| {
+                        fence.hip_event().ok_or_else(|| {
+                            TransferError::RefusedBeforeIssue(ExecutionError::SubmissionFailed(
+                                format!("wait fence {:?} carries no HIP event", fence.id()),
+                            ))
+                        })
+                    })
+                    .collect::<Result<_, _>>()?;
+                queue
+                    .write_word_after_events(sides.gate.device_address(), value as u32, &wait_events)
+                    .map_err(TransferError::Execution)
+            }
+            #[cfg(target_os = "windows")]
+            (TransferKind::Hip(queue), super::timeline::TimelineKind::Hip(_)) => {
+                for fence in wait_fences {
+                    fence
+                        .wait(Duration::from_secs(60))
+                        .map_err(|e| TransferError::Execution(ExecutionError::SubmissionFailed(e.to_string())))?;
+                }
                 let latest = self.next.load(Ordering::Acquire).saturating_sub(1);
                 if latest > 0 && !queue.completed(latest as u32).map_err(TransferError::Execution)? {
                     queue.synchronize().map_err(TransferError::Execution)?;
@@ -984,6 +1161,52 @@ impl TransferInner {
                     queue: Some(Arc::clone(&self.queue)),
                 }
             }
+            TransferKind::Hip(queue) => {
+                use crate::backends::hip_buffer;
+                let wait_events: Vec<Arc<seismic_hip::PooledEvent>> = wait_fences
+                    .iter()
+                    .map(|fence| {
+                        fence.hip_event().ok_or_else(|| {
+                            TransferError::RefusedBeforeIssue(ExecutionError::SubmissionFailed(
+                                format!("wait fence {:?} carries no HIP event", fence.id()),
+                            ))
+                        })
+                    })
+                    .collect::<Result<_, _>>()?;
+                let items = items
+                    .iter()
+                    .map(|item| match item {
+                        TransferItem::Run(run) => seismic_hip::transfer::TransferItem::Run(
+                            seismic_hip::transfer::TransferRun {
+                                source: hip_buffer(run.source.allocation()),
+                                source_offset: run.source.byte_offset() + run.source_offset,
+                                destination: hip_buffer(run.destination.allocation()),
+                                destination_offset: run.destination.byte_offset() + run.destination_offset,
+                                bytes: run.bytes,
+                            },
+                        ),
+                        TransferItem::Signal { word, offset, value } => {
+                            seismic_hip::transfer::TransferItem::Signal {
+                                word: hip_buffer(word.allocation()),
+                                offset: word.byte_offset() + offset,
+                                value: *value as u32,
+                            }
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                let result = queue.copy_after_events(&items, value as u32, &wait_events, record_event);
+                let hip_event = match self.handle_hip_copy_outcome(result, value, &access) {
+                    Ok(event) => event,
+                    Err(error) => {
+                        drop(permits);
+                        return Err(error);
+                    }
+                };
+                TransferSyncHandle::Hip {
+                    event: hip_event,
+                    queue: Some(Arc::clone(&self.queue)),
+                }
+            }
             #[cfg(not(target_os = "macos"))]
             TransferKind::Vulkan(queue) => {
                 use crate::backends::vulkan_transfer_end;
@@ -1059,6 +1282,28 @@ impl TransferInner {
                 Err(TransferError::RefusedBeforeIssue(error))
             }
             Err(seismic_cuda::transfer::CopyError::PossiblyIssued(error)) => {
+                self.next.store(value + 1, Ordering::Release);
+                let fence: Arc<dyn DeviceCompletion> = Arc::new(BatchFence { queue: self.queue.clone(), value });
+                for (allocation, write) in access {
+                    allocation.record_device_use(DeviceQueue::Transfer(self.queue_id), fence.clone(), *write);
+                }
+                Err(TransferError::Execution(error))
+            }
+        }
+    }
+
+    fn handle_hip_copy_outcome(
+        &self,
+        result: Result<Option<Arc<seismic_hip::PooledEvent>>, seismic_hip::transfer::CopyError>,
+        value: u64,
+        access: &[(Arc<crate::driver::Allocation>, bool)],
+    ) -> Result<Option<Arc<seismic_hip::PooledEvent>>, TransferError> {
+        match result {
+            Ok(event) => Ok(event),
+            Err(seismic_hip::transfer::CopyError::RefusedBeforeIssue(error)) => {
+                Err(TransferError::RefusedBeforeIssue(error))
+            }
+            Err(seismic_hip::transfer::CopyError::PossiblyIssued(error)) => {
                 self.next.store(value + 1, Ordering::Release);
                 let fence: Arc<dyn DeviceCompletion> = Arc::new(BatchFence { queue: self.queue.clone(), value });
                 for (allocation, write) in access {

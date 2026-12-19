@@ -67,6 +67,12 @@ native block_attn_res_mix for cuda from "cuda/block_attn_res_mix.cu":
         threads_per_threadgroup (256, 1, 1)
         shared_bytes (min(S * (8 + min(Q, 4) * 9) * 4 + 16 + S * H * 4, device.shared_bytes_per_group))
 
+native block_attn_res_mix for hip from "hip/block_attn_res_mix.hip":
+    launch block_attn_res_mix:
+        threadgroups (M, ceil_div(Q, 4), 1)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (min(S * (8 + min(Q, 4) * 9) * 4 + 16 + S * H * 4, device.shared_bytes_per_group))
+
 native block_attn_res_mix for vulkan from "vulkan/block_attn_res_mix.comp":
     launch block_attn_res_mix:
         threadgroups (M, Q, 1)
@@ -147,6 +153,12 @@ native block_attn_res_mix_norm for cuda from "cuda/block_attn_res_mix_norm.cu":
         threads_per_threadgroup (256, 1, 1)
         shared_bytes (min(S * (8 + min(Q, 4) * 9) * 4 + min(Q, 4) * 8 * 4 + 16 + S * H * 4, device.shared_bytes_per_group))
 
+native block_attn_res_mix_norm for hip from "hip/block_attn_res_mix_norm.hip":
+    launch block_attn_res_mix_norm:
+        threadgroups (M, ceil_div(Q, 4), 1)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (min(S * (8 + min(Q, 4) * 9) * 4 + min(Q, 4) * 8 * 4 + 16 + S * H * 4, device.shared_bytes_per_group))
+
 native block_attn_res_mix_norm for vulkan from "vulkan/block_attn_res_mix_norm.comp":
     launch block_attn_res_mix_norm:
         threadgroups (M, Q, 1)
@@ -190,6 +202,11 @@ native rms_concat for metal from "metal/rms_concat.metal":
         threads_per_threadgroup (256, 1, 1)
 
 native rms_concat for cuda from "cuda/rms_concat.cu":
+    launch rms_concat:
+        threadgroups (M, (Q - 1) * min(1, QA - 1) + 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native rms_concat for hip from "hip/rms_concat.hip":
     launch rms_concat:
         threadgroups (M, (Q - 1) * min(1, QA - 1) + 1, 1)
         threads_per_threadgroup (256, 1, 1)
@@ -256,6 +273,16 @@ native rms_concat_project for cuda from "cuda/rms_concat_project.cu":
         threadgroups (ceil_div(R, 64), min(ceil_div(M, 32), 65535), (Q - 1) * min(1, QA - 1) + 1)
         threads_per_threadgroup (256, 1, 1)
 
+native rms_concat_project for hip from "hip/rms_concat_project.hip":
+    where dense_bytes(A) > 0 and dense_bytes(W) > 0
+    launch rms_concat_project when dense_kind(A) == 2 and dense_kind(W) == 2:
+        threadgroups (ceil_div(R, 64), min(ceil_div(M, 32), 65535), (Q - 1) * min(1, QA - 1) + 1)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (12288)
+    launch rms_concat_project when dense_kind(A) != 2 or dense_kind(W) != 2:
+        threadgroups (ceil_div(R, 64), min(ceil_div(M, 32), 65535), (Q - 1) * min(1, QA - 1) + 1)
+        threads_per_threadgroup (256, 1, 1)
+
 native rms_concat_project for vulkan from "vulkan/rms_concat_project.comp":
     where dense_bytes(A) > 0 and dense_bytes(W) > 0
     launch rms_concat_project:
@@ -310,6 +337,19 @@ native message_gate_mix for metal from "metal/message_gate_mix.metal":
         threads_per_threadgroup (256, 1, 1)
 
 native message_gate_mix for cuda from "cuda/message_gate_mix.cu":
+    where dense_bytes(A) > 0 and dense_bytes(W) > 0
+    launch message_gate_mix when K == 0:
+        threadgroups (ceil_div(M * H, 256), 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+    launch message_gate_mix_fused when K > 0 and dense_bytes(A) == 2 and dense_kind(A) == dense_kind(W) and K % 16 == 0:
+        threadgroups (ceil_div(H, 64), min(ceil_div(M, 64), 65535), 1)
+        threads_per_threadgroup (512, 1, 1)
+        shared_bytes (49152)
+    launch message_gate_mix_fused when K > 0 and (dense_bytes(A) != 2 or dense_kind(A) != dense_kind(W) or K % 16 != 0):
+        threadgroups (ceil_div(H, 64), min(ceil_div(M, 64), 65535), 1)
+        threads_per_threadgroup (512, 1, 1)
+
+native message_gate_mix for hip from "hip/message_gate_mix.hip":
     where dense_bytes(A) > 0 and dense_bytes(W) > 0
     launch message_gate_mix when K == 0:
         threadgroups (ceil_div(M * H, 256), 1, 1)
@@ -421,6 +461,20 @@ native message_gate_mix_norm for cuda from "cuda/message_gate_mix_norm.cu":
         threads_per_threadgroup (512, 1, 1)
         shared_bytes (256)
 
+native message_gate_mix_norm for hip from "hip/message_gate_mix_norm.hip":
+    where dense_bytes(A) > 0 and dense_bytes(W) > 0 and dense_bytes(NW) > 0
+    launch message_gate_mix_norm when K == 0:
+        threadgroups (M, Q, 1)
+        threads_per_threadgroup (256, 1, 1)
+    launch message_gate_mix_norm_fused when K > 0 and dense_bytes(A) == 2 and dense_kind(A) == dense_kind(W) and K % 16 == 0 and H <= 2560:
+        threadgroups (Q, min(ceil_div(M, 16), 65535), 1)
+        threads_per_threadgroup (512, 1, 1)
+        shared_bytes (95232)
+    launch message_gate_mix_norm_fused when K > 0 and (dense_bytes(A) != 2 or dense_kind(A) != dense_kind(W) or K % 16 != 0 or H > 2560):
+        threadgroups (Q, min(ceil_div(M, 16), 65535), 1)
+        threads_per_threadgroup (512, 1, 1)
+        shared_bytes (256)
+
 native message_gate_mix_norm for vulkan from "vulkan/message_gate_mix_norm.comp":
     where dense_bytes(A) > 0 and dense_bytes(W) > 0 and dense_bytes(NW) > 0
     launch message_gate_mix_norm:
@@ -489,6 +543,12 @@ native rel_bias_project for metal from "metal/rel_bias_project.metal":
         threads_per_threadgroup (32, 1, 1)
 
 native rel_bias_project for cuda from "cuda/rel_bias_project.cu":
+    where dense_bytes(A) > 0 and dense_bytes(W) > 0
+    launch rel_bias_project:
+        threadgroups (H, min(M, 65535), ceil_div(E, 32))
+        threads_per_threadgroup (32, 1, 1)
+
+native rel_bias_project for hip from "hip/rel_bias_project.hip":
     where dense_bytes(A) > 0 and dense_bytes(W) > 0
     launch rel_bias_project:
         threadgroups (H, min(M, 65535), ceil_div(E, 32))
@@ -590,6 +650,11 @@ native inkling_head_prep for metal from "metal/inkling_head_prep.metal":
         threads_per_threadgroup (64, 1, 1)
 
 native inkling_head_prep for cuda from "cuda/inkling_head_prep.cu":
+    launch inkling_head_prep:
+        threadgroups (HQ + HK + HV + HR, min(ceil_div(M, 4), 65535), 1)
+        threads_per_threadgroup (128, 1, 1)
+
+native inkling_head_prep for hip from "hip/inkling_head_prep.hip":
     launch inkling_head_prep:
         threadgroups (HQ + HK + HV + HR, min(ceil_div(M, 4), 65535), 1)
         threads_per_threadgroup (128, 1, 1)

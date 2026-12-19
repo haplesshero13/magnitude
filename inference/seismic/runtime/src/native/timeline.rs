@@ -225,6 +225,7 @@ impl TimelineHost<Gate> {
     pub fn device_address(&self) -> Option<u64> {
         match &self.inner.kind {
             TimelineKind::Cuda(sides) => Some(sides.gate.device_address()),
+            TimelineKind::Hip(sides) => Some(sides.gate.device_address()),
             _ => None,
         }
     }
@@ -271,6 +272,7 @@ impl TimelineHost<Reached> {
     pub fn device_address(&self) -> Option<u64> {
         match &self.inner.kind {
             TimelineKind::Cuda(sides) => Some(sides.reached.device_address()),
+            TimelineKind::Hip(sides) => Some(sides.reached.device_address()),
             _ => None,
         }
     }
@@ -362,6 +364,7 @@ pub(crate) enum TimelineKind {
     #[cfg(target_os = "macos")]
     Metal(TimelineSides<seismic_metal::SharedEvent>),
     Cuda(TimelineSides<seismic_cuda::direct::HostWord>),
+    Hip(TimelineSides<seismic_hip::direct::HostWord>),
     #[cfg(not(target_os = "macos"))]
     Vulkan(VulkanTimeline),
 }
@@ -437,6 +440,12 @@ impl TimelineInner {
                 gate: seismic_cuda::direct::HostWord::new(opened.service())
                     .map_err(TensorError::Execution)?,
             }),
+            OpenedKind::Hip(opened) => TimelineKind::Hip(TimelineSides {
+                reached: seismic_hip::direct::HostWord::new(opened.service())
+                    .map_err(TensorError::Execution)?,
+                gate: seismic_hip::direct::HostWord::new(opened.service())
+                    .map_err(TensorError::Execution)?,
+            }),
             #[cfg(not(target_os = "macos"))]
             OpenedKind::Vulkan(opened) => TimelineKind::Vulkan(TimelineSides {
                 reached: seismic_vulkan::direct::HostTimeline::new(opened.service())
@@ -482,6 +491,11 @@ impl TimelineInner {
                     timeline.gate.store(value as u32);
                 }
             }
+            TimelineKind::Hip(timeline) => {
+                if !word_reached(timeline.gate.load(), value) {
+                    timeline.gate.store(value as u32);
+                }
+            }
             #[cfg(not(target_os = "macos"))]
             TimelineKind::Vulkan(timeline) => {
                 std::sync::atomic::fence(std::sync::atomic::Ordering::Release);
@@ -505,6 +519,13 @@ impl TimelineInner {
                 Ok(())
             }
             TimelineKind::Cuda(timeline) => {
+                let _raising = self.raising.lock().expect("timeline raising lock is never poisoned");
+                if !word_reached(timeline.reached.load(), value) {
+                    timeline.reached.store(value as u32);
+                }
+                Ok(())
+            }
+            TimelineKind::Hip(timeline) => {
                 let _raising = self.raising.lock().expect("timeline raising lock is never poisoned");
                 if !word_reached(timeline.reached.load(), value) {
                     timeline.reached.store(value as u32);
@@ -593,6 +614,7 @@ impl TimelineInner {
             #[cfg(target_os = "macos")]
             TimelineKind::Metal(timeline) => timeline.reached.value(),
             TimelineKind::Cuda(timeline) => u64::from(timeline.reached.load()),
+            TimelineKind::Hip(timeline) => u64::from(timeline.reached.load()),
             #[cfg(not(target_os = "macos"))]
             TimelineKind::Vulkan(timeline) => timeline.reached.value()?,
         })
@@ -606,6 +628,7 @@ impl TimelineInner {
             #[cfg(target_os = "macos")]
             TimelineKind::Metal(timeline) => timeline.gate.value(),
             TimelineKind::Cuda(timeline) => u64::from(timeline.gate.load()),
+            TimelineKind::Hip(timeline) => u64::from(timeline.gate.load()),
             #[cfg(not(target_os = "macos"))]
             TimelineKind::Vulkan(timeline) => timeline.gate.value()?,
             _ => return self.current(),
@@ -622,6 +645,7 @@ impl TimelineInner {
             TimelineKind::Metal(timeline) => timeline.gate.wait(value, timeout),
             // `HostWord::store` wakes its waiters.
             TimelineKind::Cuda(timeline) => timeline.gate.wait(|current| word_reached(current, value), timeout),
+            TimelineKind::Hip(timeline) => timeline.gate.wait(|current| word_reached(current, value), timeout),
             #[cfg(not(target_os = "macos"))]
             TimelineKind::Vulkan(timeline) => timeline.gate.wait(value, timeout)?,
         };
@@ -632,7 +656,7 @@ impl TimelineInner {
     /// Whether a timeline holding `current` has reached `value`.
     fn covers(&self, current: u64, value: u64) -> bool {
         match &self.kind {
-            TimelineKind::Cuda(_) => word_reached(current as u32, value),
+            TimelineKind::Cuda(_) | TimelineKind::Hip(_) => word_reached(current as u32, value),
             _ => current >= value,
         }
     }
@@ -708,6 +732,7 @@ impl TimelineInner {
             // A mapped word: sleep between its writes, each of which wakes
             // its waiters (`HostWord::wait`).
             TimelineKind::Cuda(timeline) => timeline.reached.wait(|current| word_reached(current, value), timeout),
+            TimelineKind::Hip(timeline) => timeline.reached.wait(|current| word_reached(current, value), timeout),
             #[cfg(not(target_os = "macos"))]
             TimelineKind::Vulkan(timeline) => timeline.reached.wait(value, timeout)?,
         };

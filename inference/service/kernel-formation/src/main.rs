@@ -43,6 +43,7 @@ struct Arguments {
 enum Backend {
     Vulkan,
     Cuda,
+    Hip,
     Metal,
 }
 
@@ -51,6 +52,7 @@ impl From<Backend> for BackendName {
         match backend {
             Backend::Vulkan => Self::Vulkan,
             Backend::Cuda => Self::Cuda,
+            Backend::Hip => Self::Hip,
             Backend::Metal => Self::Metal,
         }
     }

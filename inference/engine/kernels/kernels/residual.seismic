@@ -32,6 +32,11 @@ native post_norm_residual for cuda from "cuda/post_norm_residual.cu":
         threadgroups (O, 1, 1)
         threads_per_threadgroup (256, 1, 1)
 
+native post_norm_residual for hip from "hip/post_norm_residual.hip":
+    launch post_norm_residual:
+        threadgroups (O, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+
 native post_norm_residual for vulkan from "vulkan/post_norm_residual.comp":
     launch post_norm_residual:
         threadgroups (O, 1, 1)
@@ -67,6 +72,11 @@ native gated_post_norm_residual for metal from "metal/gated_post_norm_residual.m
         threads_per_threadgroup (256, 1, 1)
 
 native gated_post_norm_residual for cuda from "cuda/gated_post_norm_residual.cu":
+    launch gated_post_norm_residual:
+        threadgroups (O, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native gated_post_norm_residual for hip from "hip/gated_post_norm_residual.hip":
     launch gated_post_norm_residual:
         threadgroups (O, 1, 1)
         threads_per_threadgroup (256, 1, 1)
@@ -125,6 +135,11 @@ native moe_tail for cuda from "cuda/moe_tail.cu":
         threadgroups (M, 1, 1)
         threads_per_threadgroup (256, 1, 1)
 
+native moe_tail for hip from "hip/moe_tail.hip":
+    launch moe_tail:
+        threadgroups (M, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+
 native moe_tail for vulkan from "vulkan/moe_tail.comp":
     launch moe_tail:
         threadgroups (M, 1, 1)
@@ -176,6 +191,13 @@ native per_layer_inputs for metal from "metal/per_layer_inputs.metal":
 # gathered values are decoded directly after the RMS reduction
 # (<seismic/gather.cuh>).
 native per_layer_inputs for cuda from "cuda/per_layer_inputs.cu":
+    static (L, P)
+    where P % 64 == 0
+    launch per_layer_inputs:
+        threadgroups (L, M, 1)
+        threads_per_threadgroup (min(P, 256), 1, 1)
+
+native per_layer_inputs for hip from "hip/per_layer_inputs.hip":
     static (L, P)
     where P % 64 == 0
     launch per_layer_inputs:

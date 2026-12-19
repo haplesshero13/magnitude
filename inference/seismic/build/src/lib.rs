@@ -727,6 +727,7 @@ mod internals {
                 let extension = match dialect {
                     SourceDialect::Metal => "metal",
                     SourceDialect::Cuda => "cu",
+                    SourceDialect::Hip => "hip",
                     SourceDialect::Vulkan => "comp",
                 };
                 fs::write(output.join(format!("{}.{extension}", entry.name)), source)
@@ -753,7 +754,9 @@ mod internals {
                 match dialect {
                     SourceDialect::Metal => validate_metal_buffer_slots(entry, definition, &mut violations),
                     SourceDialect::Vulkan => validate_vulkan_kernels(entry, definition, source, &mut violations),
-                    SourceDialect::Cuda => validate_cuda_launch_bounds(entry, definition, source, &mut violations),
+                    SourceDialect::Cuda | SourceDialect::Hip => {
+                        validate_cuda_launch_bounds(entry, definition, source, &mut violations)
+                    }
                 }
             }
             if any {
@@ -1211,7 +1214,7 @@ mod internals {
     fn handle_built_from_memory(dialect: SourceDialect) -> bool {
         match dialect {
             SourceDialect::Metal => false,
-            SourceDialect::Cuda | SourceDialect::Vulkan => true,
+            SourceDialect::Cuda | SourceDialect::Hip | SourceDialect::Vulkan => true,
         }
     }
 
@@ -1654,7 +1657,7 @@ mod internals {
             symbols.insert(symbol.to_owned());
         }
         match dialect {
-            SourceDialect::Cuda => {
+            SourceDialect::Cuda | SourceDialect::Hip => {
                 symbols.insert("SEISMIC_BUFFER_WORDS".to_owned());
                 for symbol in [
                     "SEISMIC_KERNEL_PARAMS",
@@ -1745,7 +1748,7 @@ mod internals {
                 ] {
                     symbols.conversion(&prefix, &format!("_{suffix}"));
                 }
-                if dialect == SourceDialect::Cuda {
+                if matches!(dialect, SourceDialect::Cuda | SourceDialect::Hip) {
                     for suffix in ["STAGE_WORDS", "TILE_ROWS", "LANES", "FIXED_LOADS", "FIXED_LOAD"] {
                         symbols.conversion(&prefix, &format!("_{suffix}"));
                     }
@@ -4435,6 +4438,7 @@ mod internals {
     fn device_library(dialect: SourceDialect) -> &'static str {
         match dialect {
             SourceDialect::Cuda => include_str!("../../runtime/src/native/cuda_prelude.cuh"),
+            SourceDialect::Hip => include_str!("../../runtime/src/native/hip_prelude.cuh"),
             SourceDialect::Vulkan => include_str!("../../runtime/src/native/vulkan_prelude.glsl"),
             SourceDialect::Metal => "",
         }

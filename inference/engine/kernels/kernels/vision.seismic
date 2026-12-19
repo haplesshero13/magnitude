@@ -88,6 +88,21 @@ native vision_patch_stem for cuda from "cuda/vision_patch_stem.cu":
         threadgroups (ceil_div(H, 128), ceil_div(M, 128), 1)
         threads_per_threadgroup (256, 1, 1)
 
+native vision_patch_stem for hip from "hip/vision_patch_stem.hip":
+    static (C, S, P, H, NB, NT)
+    where S <= 1 and NB <= 1 and NT <= 1 and H % 2 == 0
+    scratch converted bytes (M * (1 + S) * ceil_div(C * P * P, 8) * 8 * 2)
+    scratch partial bytes (M * H * 4)
+    launch vision_patch_stem_convert:
+        threadgroups (M, 1 + S, ceil_div(ceil_div(C * P * P, 8) * 2, 256))
+        threads_per_threadgroup (256, 1, 1)
+    launch vision_patch_stem_first when S == 1:
+        threadgroups (ceil_div(H, 128), ceil_div(M, 128), 1)
+        threads_per_threadgroup (256, 1, 1)
+    launch vision_patch_stem_last:
+        threadgroups (ceil_div(H, 128), ceil_div(M, 128), 1)
+        threads_per_threadgroup (256, 1, 1)
+
 # Vulkan: the projection library's GEMM (64 x 64 tiles, 128 invocations,
 # (64 + 64) * 80 shared bytes) with the vision epilogues of
 # `vulkan/lib/vision/vision.glsl`. L1 converts the F32 pixels to f16 GEMM rows
@@ -224,6 +239,12 @@ native vision_norm for cuda from "cuda/vision_norm.cu":
         threadgroups (C * G, 1, 1)
         threads_per_threadgroup (256, 1, 1)
 
+native vision_norm for hip from "hip/vision_norm.hip":
+    static (G, H, NW, NB, NO)
+    launch vision_norm:
+        threadgroups (C * G, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+
 native vision_norm for vulkan from "vulkan/vision_norm.comp":
     static (G, H, NW, NB, NO)
     launch vision_norm:
@@ -291,6 +312,13 @@ native vision_linear for cuda from "cuda/vision_linear.cu":
         threadgroups (ceil_div(N, 128), ceil_div(M, 128), 1)
         threads_per_threadgroup (256, 1, 1)
 
+native vision_linear for hip from "hip/vision_linear.hip":
+    static (N, K, NB, NR, NG, NC)
+    where NB <= 1 and NR <= 1 and NG <= 1 and NC <= 1 and K % 8 == 0 and N % 2 == 0
+    launch vision_linear:
+        threadgroups (ceil_div(N, 128), ceil_div(M, 128), 1)
+        threads_per_threadgroup (256, 1, 1)
+
 native vision_linear for vulkan from "vulkan/vision_linear.comp":
     static (N, K, NB, NR, NG, NC)
     where NB <= 1 and NR <= 1 and NG <= 1 and NC <= 1 and form(W, DECODED) == 1
@@ -326,6 +354,11 @@ native vision_clamp for metal from "metal/vision_clamp.metal":
         threads_per_threadgroup (256, 1, 1)
 
 native vision_clamp for cuda from "cuda/vision_clamp.cu":
+    launch vision_clamp:
+        threadgroups (ceil_div(N, 1024), min(M, device.max_grid_y), 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native vision_clamp for hip from "hip/vision_clamp.hip":
     launch vision_clamp:
         threadgroups (ceil_div(N, 1024), min(M, device.max_grid_y), 1)
         threads_per_threadgroup (256, 1, 1)
@@ -451,6 +484,17 @@ native vision_attention for cuda from "cuda/vision_attention.cu":
         threadgroups (ceil_div(M, 64), KV * G, 1)
         threads_per_threadgroup (128, 1, 1)
 
+native vision_attention for hip from "hip/vision_attention.hip":
+    static (KV, G, P, NQ, NV, WS)
+    where NQ <= 1 and NV <= 1 and WS <= 1 and ceil_div(4 * P, 16) * 16 <= 176
+    scratch operands bytes (M * (KV * G + 2 * KV) * ceil_div(4 * P, 16) * 16 * 2)
+    launch vision_attention_prepare:
+        threadgroups (ceil_div(M * (KV * G + 2 * KV), 8), 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+    launch vision_attention_attend:
+        threadgroups (ceil_div(M, 64), KV * G, 1)
+        threads_per_threadgroup (128, 1, 1)
+
 # Vulkan: f16 operand rows [H + 2KV][ceil_div(M, 64) * 64][WP] (rounded to A
 # first; zero past the last row); 16 query rows per subgroup, 32-key tiles.
 native vision_attention for vulkan from "vulkan/vision_attention.comp":
@@ -517,6 +561,12 @@ native vision_gated_convolution for cuda from "cuda/vision_gated_convolution.cu"
         threadgroups (ceil_div(H, 1024), min(M, device.max_grid_y), 1)
         threads_per_threadgroup (256, 1, 1)
 
+native vision_gated_convolution for hip from "hip/vision_gated_convolution.hip":
+    static (H, T)
+    launch vision_gated_convolution:
+        threadgroups (ceil_div(H, 1024), min(M, device.max_grid_y), 1)
+        threads_per_threadgroup (256, 1, 1)
+
 native vision_gated_convolution for vulkan from "vulkan/vision_gated_convolution.comp":
     static (H, T)
     launch vision_gated_convolution:
@@ -561,6 +611,12 @@ native vision_pool for cuda from "cuda/vision_pool.cu":
         threadgroups (ceil_div(H, 1024), min(M, device.max_grid_y), 1)
         threads_per_threadgroup (256, 1, 1)
 
+native vision_pool for hip from "hip/vision_pool.hip":
+    static (G, H, NS)
+    launch vision_pool:
+        threadgroups (ceil_div(H, 1024), min(M, device.max_grid_y), 1)
+        threads_per_threadgroup (256, 1, 1)
+
 native vision_pool for vulkan from "vulkan/vision_pool.comp":
     static (G, H, NS)
     launch vision_pool:
@@ -594,6 +650,12 @@ native vision_position for metal from "metal/vision_position.metal":
         threads_per_threadgroup (256, 1, 1)
 
 native vision_position for cuda from "cuda/vision_position.cu":
+    static (H)
+    launch vision_position:
+        threadgroups (ceil_div(H, 1024), min(M, device.max_grid_y), 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native vision_position for hip from "hip/vision_position.hip":
     static (H)
     launch vision_position:
         threadgroups (ceil_div(H, 1024), min(M, device.max_grid_y), 1)
@@ -650,6 +712,13 @@ native vision_frame for metal from "metal/vision_frame.metal":
         threads_per_threadgroup (256, 1, 1)
 
 native vision_frame for cuda from "cuda/vision_frame.cu":
+    static (H, NS, NR, NE)
+    where NS <= 1 and NR <= 1 and NE <= 1
+    launch vision_frame:
+        threadgroups (ceil_div(H, 1024), min(O, device.max_grid_y), 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native vision_frame for hip from "hip/vision_frame.hip":
     static (H, NS, NR, NE)
     where NS <= 1 and NR <= 1 and NE <= 1
     launch vision_frame:

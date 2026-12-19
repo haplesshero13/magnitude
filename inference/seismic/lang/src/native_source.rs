@@ -184,10 +184,10 @@ pub fn launch_template<'s>(
     // runs.
     let (qualified, defined) = match dialect {
         SourceDialect::Metal => ("kernel", launch.kernel.clone()),
-        SourceDialect::Cuda if grid_blocks && launch.grid.is_some() => {
+        SourceDialect::Cuda | SourceDialect::Hip if grid_blocks && launch.grid.is_some() => {
             ("__device__", crate::registry::written_grid_block(&launch.kernel))
         }
-        SourceDialect::Cuda => ("__global__", launch.kernel.clone()),
+        SourceDialect::Cuda | SourceDialect::Hip => ("__global__", launch.kernel.clone()),
         SourceDialect::Vulkan => unreachable!("a Vulkan source declares no launch templates"),
     };
     let definitions = tokens
@@ -243,7 +243,9 @@ pub fn launch_template<'s>(
     // A CUDA kernel may declare its launch bounds between its template
     // header and `__global__`.
     let header = match (dialect, header.rfind("__launch_bounds__")) {
-        (SourceDialect::Cuda, Some(bounds)) if header.ends_with(')') => header[..bounds].trim_end(),
+        (SourceDialect::Cuda | SourceDialect::Hip, Some(bounds)) if header.ends_with(')') => {
+            header[..bounds].trim_end()
+        }
         _ => header,
     };
     // Text between the last `template` and the kernel that is not one
@@ -481,7 +483,7 @@ fn derive_code_parameters(
 ) -> Result<(), NativeReadError> {
     let backend = implementation.backend;
     let templated = match backend.source_dialect() {
-        Some(dialect @ (SourceDialect::Metal | SourceDialect::Cuda))
+        Some(dialect @ (SourceDialect::Metal | SourceDialect::Cuda | SourceDialect::Hip))
             if implementation.launch_scoped() =>
         {
             Some(dialect)
@@ -646,10 +648,12 @@ pub fn fixture_source(implementation: &NativeImplementation, codes: &[&str]) -> 
             .map(|parameter| word(&parameter.name))
             .collect::<String>();
         let (qualifier, name) = match backend {
-            BackendName::Cuda if backend.authors_written_grid_blocks() && launch.grid.is_some() => {
+            BackendName::Cuda | BackendName::Hip
+                if backend.authors_written_grid_blocks() && launch.grid.is_some() =>
+            {
                 ("__device__", crate::registry::written_grid_block(&launch.kernel))
             }
-            BackendName::Cuda => ("__global__", launch.kernel.clone()),
+            BackendName::Cuda | BackendName::Hip => ("__global__", launch.kernel.clone()),
             _ => ("kernel", launch.kernel.clone()),
         };
         let template = match header.is_empty() {

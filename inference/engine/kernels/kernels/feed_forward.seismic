@@ -84,6 +84,11 @@ native dense_expand for cuda from "cuda/dense_expand.cu":
     where GS <= 1 and US <= 1
     project dense paired (gate_weight, up_weight) rows rms
 
+native dense_expand for hip from "hip/dense_expand.hip":
+    static (H, PT, NM, F, GS, US, LB)
+    where GS <= 1 and US <= 1
+    project dense paired (gate_weight, up_weight) rows rms
+
 # CPU: the CPU projection library (`cpu/lib/projection/projection.rs`). The
 # normalized (expand, up) or product (output) rows are the projection's
 # operand, formed as F32 rows and their Q8 blocks by the operator's `form`
@@ -133,6 +138,11 @@ native dense_output for vulkan from "vulkan/dense_output.comp":
     project dense single (down_weight)
 
 native dense_output for cuda from "cuda/dense_output.cu":
+    static (H, SN, IN, F, DS)
+    where DS <= 1
+    project dense single (down_weight)
+
+native dense_output for hip from "hip/dense_output.hip":
     static (H, SN, IN, F, DS)
     where DS <= 1
     project dense single (down_weight)
@@ -188,6 +198,12 @@ native dense_up for vulkan from "vulkan/dense_up.comp":
 
 # `dense_expand`'s bands with one weight stream.
 native dense_up for cuda from "cuda/dense_up.cu":
+    static (H, F, US)
+    where US <= 1
+    project dense single (up_weight) rows rms
+    restate arithmetic SPLIT in [2, 1] default 1
+
+native dense_up for hip from "hip/dense_up.hip":
     static (H, F, US)
     where US <= 1
     project dense single (up_weight) rows rms

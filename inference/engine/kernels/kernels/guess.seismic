@@ -127,6 +127,11 @@ native guess_chain for cuda from "cuda/guess_chain.cu":
         threadgroups (1, 1, 1)
         threads_per_threadgroup (1, 1, 1)
 
+native guess_chain for hip from "hip/guess_chain.hip":
+    launch guess_chain:
+        threadgroups (1, 1, 1)
+        threads_per_threadgroup (1, 1, 1)
+
 native guess_chain for vulkan from "vulkan/guess_chain.comp":
     launch guess_chain:
         threadgroups (1, 1, 1)

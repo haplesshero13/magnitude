@@ -181,6 +181,15 @@ native state_space_step for cuda from "cuda/state_space_step.cu":
         threadgroups (NH, P / ROWS, B + 1)
         threads_per_threadgroup (128, 1, 1)
 
+native state_space_step for hip from "hip/state_space_step.hip":
+    static (NH, P, G, N, C)
+    params (ROWS in [32, 16, 64] default 32)
+    where N % 32 == 0 and N <= 256 and P % ROWS == 0 and G <= NH and 2048 / N * (2 * N + ROWS + 2) * 4 <= device.shared_bytes_per_group
+    launch state_space_step:
+        reads (ROWS)
+        threadgroups (NH, P / ROWS, B + 1)
+        threads_per_threadgroup (128, 1, 1)
+
 # Vulkan: the CUDA step over four logical subgroups; shared: the staged span.
 native state_space_step for vulkan from "vulkan/state_space_step.comp":
     static (NH, P, G, N, C)
@@ -251,6 +260,23 @@ native state_space_chunk for metal from "metal/state_space_chunk.metal":
         threads_per_threadgroup (128, 1, 1)
 
 native state_space_chunk for cuda from "cuda/state_space_chunk.cu":
+    static (NH, P, G, N, C)
+    params (ROWS in [32, 16, 64] default 32)
+    where N % 32 == 0 and N <= 256 and P % ROWS == 0 and G <= NH and 2048 / N * (2 * N + ROWS + 2) * 4 <= device.shared_bytes_per_group and (2 * 32 * ROWS + 32 * 33 + 3 * 32) * 4 <= device.shared_bytes_per_group
+    scratch inputs bytes (M * (2 * G * N + 2 * NH) * 4)
+    scratch products bytes ((ceil_div(M, 32) + B) * G * 32 * 32 * 4)
+    launch state_space_chunk_inputs:
+        threadgroups (M, ceil_div(2 * G * N + NH, 256), 1)
+        threads_per_threadgroup (256, 1, 1)
+    launch state_space_chunk_products:
+        threadgroups (ceil_div(M, 32) + B, G, 1)
+        threads_per_threadgroup (256, 1, 1)
+    launch state_space_chunk_scan:
+        reads (ROWS)
+        threadgroups (NH, P / ROWS, B + 1)
+        threads_per_threadgroup (128, 1, 1)
+
+native state_space_chunk for hip from "hip/state_space_chunk.hip":
     static (NH, P, G, N, C)
     params (ROWS in [32, 16, 64] default 32)
     where N % 32 == 0 and N <= 256 and P % ROWS == 0 and G <= NH and 2048 / N * (2 * N + ROWS + 2) * 4 <= device.shared_bytes_per_group and (2 * 32 * ROWS + 32 * 33 + 3 * 32) * 4 <= device.shared_bytes_per_group
@@ -345,6 +371,11 @@ native state_space_gate for metal from "metal/state_space_gate.metal":
         threads_per_threadgroup (256, 1, 1)
 
 native state_space_gate for cuda from "cuda/state_space_gate.cu":
+    launch state_space_gate:
+        threadgroups (M, G, 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native state_space_gate for hip from "hip/state_space_gate.hip":
     launch state_space_gate:
         threadgroups (M, G, 1)
         threads_per_threadgroup (256, 1, 1)

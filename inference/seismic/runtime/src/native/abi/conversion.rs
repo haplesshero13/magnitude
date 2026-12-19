@@ -541,7 +541,7 @@ pub(super) fn render_conversion_code(
     let pieces = Pieces::of(layout);
     // The source, after the views or readers its code reads through.
     let source = match dialect {
-        Dialect::Cuda(_) => {
+        Dialect::Cuda(_) | Dialect::Hip(_) => {
             let plans = TilePlans::of(words, layout);
             out.push_str(&format!(
                 "#define {prefix}_STAGE_WORDS {}\n#define {prefix}_TILE_ROWS {TILE_ROWS}\n#define {prefix}_LANES {LANES}\n",

@@ -380,9 +380,10 @@ fn read_asset(
             includes: Vec::new(),
             library: Vec::new(),
         },
-        BackendName::Metal => expand_includes(&asset, "h", roots, native_library)?,
-        BackendName::Cuda => expand_includes(&asset, "cuh", roots, native_library)?,
-        BackendName::Vulkan => expand_includes(&asset, "glsl", roots, native_library)?,
+        BackendName::Metal => expand_includes(&asset, "h", None, roots, native_library)?,
+        BackendName::Cuda => expand_includes(&asset, "cuh", None, roots, native_library)?,
+        BackendName::Hip => expand_includes(&asset, "cuh", Some("hip/"), roots, native_library)?,
+        BackendName::Vulkan => expand_includes(&asset, "glsl", None, roots, native_library)?,
     };
     Ok(ReadAsset {
         source: expansion.source,
@@ -409,7 +410,7 @@ pub fn expand_includes_with_library(
         source,
         includes,
         library,
-    } = expand_includes(asset, extension, roots, native_library)?;
+    } = expand_includes(asset, extension, None, roots, native_library)?;
     Ok((source, includes, library))
 }
 
@@ -429,6 +430,7 @@ struct Expanded {
 fn expand_includes(
     asset: &NativeAssetFile,
     extension: &'static str,
+    library_prefix: Option<&'static str>,
     roots: &[PathBuf],
     native_library: &[(&'static str, &'static str)],
 ) -> Result<Expanded, LoadError> {
@@ -445,6 +447,7 @@ fn expand_includes(
     let mut expansion = Expansion {
         asset_directory: directory,
         extension,
+        library_prefix,
         roots,
         native_library,
         includes: Vec::new(),
@@ -461,6 +464,7 @@ fn expand_includes(
 struct Expansion<'a> {
     asset_directory: &'a Path,
     extension: &'static str,
+    library_prefix: Option<&'static str>,
     roots: &'a [PathBuf],
     native_library: &'a [(&'static str, &'static str)],
     includes: Vec<NativeAssetFile>,
@@ -524,13 +528,19 @@ impl Expansion<'_> {
                     if !self.library.contains(&name) {
                         self.library.push(name);
                         let library_label = format!("seismic/{name}");
+                        let saved_prefix = self.library_prefix;
+                        if self.library_prefix.is_none() && name.starts_with("hip/") {
+                            self.library_prefix = Some("hip/");
+                        }
                         out.push_str(&format!("#line 1 \"{library_label}\"\n"));
-                        out.push_str(&self.expand(
+                        let expanded = self.expand(
                             &PathBuf::from(format!("<seismic>/{name}")),
                             &library_label,
                             library_text,
                             true,
-                        )?);
+                        );
+                        self.library_prefix = saved_prefix;
+                        out.push_str(&expanded?);
                         if !out.ends_with('\n') {
                             out.push('\n');
                         }
@@ -618,6 +628,18 @@ impl Expansion<'_> {
             };
             if extension_of(name).as_deref() != Some(self.extension) {
                 return Err(NativeIncludeReason::Extension);
+            }
+            if let Some(prefix) = self.library_prefix {
+                if !name.starts_with(prefix) {
+                    let prefixed = format!("{prefix}{name}");
+                    if let Some((library_name, text)) = self
+                        .native_library
+                        .iter()
+                        .find(|(library_name, _)| *library_name == prefixed)
+                    {
+                        return Ok(Include::Library(library_name, text));
+                    }
+                }
             }
             return self
                 .native_library

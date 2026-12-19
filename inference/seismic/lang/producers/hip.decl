@@ -1,0 +1,6 @@
+# The decoders HIP's producers read, per form that bounds them
+# (`seismic_lang::producers`): the one statement of reach, from which the
+# build renders `<seismic/hip/producers.cuh>`. Mirrors CUDA's `cuda.decl`.
+
+form INT8_LOCAL
+locals=plane

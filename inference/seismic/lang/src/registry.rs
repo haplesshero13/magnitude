@@ -35,16 +35,20 @@ pub enum BackendName {
     Cpu,
     Metal,
     Cuda,
+    /// Native-only: authored `native … for hip` implementations run on it
+    /// (AMD ROCm/HIP); it has no Seismic-IR planned compiler target.
+    Hip,
     /// Native-only: authored `native … for vulkan` implementations run on it;
     /// it has no compiler target, capabilities or intrinsics.
     Vulkan,
 }
 
 impl BackendName {
-    pub const ALL: [BackendName; 4] = [
+    pub const ALL: [BackendName; 5] = [
         BackendName::Cpu,
         BackendName::Metal,
         BackendName::Cuda,
+        BackendName::Hip,
         BackendName::Vulkan,
     ];
 
@@ -53,6 +57,7 @@ impl BackendName {
             "cpu" => Some(BackendName::Cpu),
             "metal" => Some(BackendName::Metal),
             "cuda" => Some(BackendName::Cuda),
+            "hip" => Some(BackendName::Hip),
             "vulkan" => Some(BackendName::Vulkan),
             _ => None,
         }
@@ -63,18 +68,19 @@ impl BackendName {
             BackendName::Cpu => "cpu",
             BackendName::Metal => "metal",
             BackendName::Cuda => "cuda",
+            BackendName::Hip => "hip",
             BackendName::Vulkan => "vulkan",
         }
     }
 
     /// The row layout this backend's native kernels read resident packed
-    /// weights in: Metal `rows32`, CUDA `mma16`, Vulkan `rows16`, the CPU
+    /// weights in: Metal `rows32`, CUDA/HIP `mma16`, Vulkan `rows16`, the CPU
     /// `rows8`.
     pub const fn resident_layout(self) -> Layout {
         match self {
             BackendName::Cpu => Layout::Rows8,
             BackendName::Metal => Layout::Rows32,
-            BackendName::Cuda => Layout::Mma16,
+            BackendName::Cuda | BackendName::Hip => Layout::Mma16,
             BackendName::Vulkan => Layout::Rows16,
         }
     }
@@ -86,6 +92,7 @@ impl BackendName {
             BackendName::Cpu => None,
             BackendName::Metal => Some(SourceDialect::Metal),
             BackendName::Cuda => Some(SourceDialect::Cuda),
+            BackendName::Hip => Some(SourceDialect::Hip),
             BackendName::Vulkan => Some(SourceDialect::Vulkan),
         }
     }
@@ -107,17 +114,17 @@ impl BackendName {
     pub const fn compiles_planned_code(self) -> bool {
         match self {
             BackendName::Cpu | BackendName::Metal | BackendName::Cuda => true,
-            BackendName::Vulkan => false,
+            BackendName::Hip | BackendName::Vulkan => false,
         }
     }
 
     /// Whether its runtime encodes each run's launches on the host, so a
     /// launch can be left out by a word the host reads then (`launch …
-    /// if (w)`, `unless (w)`). CUDA and Vulkan replay the graph of the
+    /// if (w)`, `unless (w)`). CUDA, HIP, and Vulkan replay the graph of the
     /// launches a submission encodes, keyed by them.
     pub const fn encodes_runs(self) -> bool {
         match self {
-            BackendName::Metal | BackendName::Cuda | BackendName::Vulkan => true,
+            BackendName::Metal | BackendName::Cuda | BackendName::Hip | BackendName::Vulkan => true,
             BackendName::Cpu => false,
         }
     }
@@ -134,7 +141,7 @@ impl BackendName {
     /// outside its BAR).
     pub const fn parks_in_kernels(self) -> bool {
         match self {
-            BackendName::Cpu | BackendName::Metal | BackendName::Cuda => true,
+            BackendName::Cpu | BackendName::Metal | BackendName::Cuda | BackendName::Hip => true,
             BackendName::Vulkan => false,
         }
     }
@@ -158,7 +165,7 @@ impl BackendName {
     /// host's.
     pub const fn plain_loads_read_host_writes(self) -> bool {
         match self {
-            BackendName::Cpu | BackendName::Cuda | BackendName::Vulkan => true,
+            BackendName::Cpu | BackendName::Cuda | BackendName::Hip | BackendName::Vulkan => true,
             BackendName::Metal => false,
         }
     }
@@ -166,25 +173,26 @@ impl BackendName {
     /// Whether a recorded graph is updated to another run's storage in
     /// queue order beside its launches in flight, so one graph serves every
     /// run of its shape: Vulkan rewrites argument blocks on the queue, and a
-    /// Metal schedule binds nothing. CUDA sets a graph's parameters on the
-    /// host, which waits behind its launches in flight, so a CUDA graph is
+    /// Metal schedule binds nothing. CUDA and HIP set a graph's parameters on
+    /// the host, which waits behind its launches in flight, so a graph is
     /// updated only once idle and every run in flight keeps its own.
     pub const fn graphs_update_in_flight(self) -> bool {
         match self {
-            BackendName::Cuda => false,
+            BackendName::Cuda | BackendName::Hip => false,
             BackendName::Cpu | BackendName::Metal | BackendName::Vulkan => true,
         }
     }
 
     /// Whether the backend can run fill/transfer work beside compute on a
     /// distinct device queue (`NativeQueue::Fill` / `TransferQueue`), so fill
-    /// DMA overlaps compute. CUDA always runs fills on a second native stream.
-    /// Vulkan runs fill/transfer DMA on its second queue (`side_family`) when
-    /// the device exposes one (`Executor::has_side_queue`); single-queue Vulkan
-    /// devices have none. Metal has none yet, and the CPU completes on submit.
+    /// DMA overlaps compute. CUDA and HIP always run fills on a second native
+    /// stream. Vulkan runs fill/transfer DMA on its second queue (`side_family`)
+    /// when the device exposes one (`Executor::has_side_queue`); single-queue
+    /// Vulkan devices have none. Metal has none yet, and the CPU completes on
+    /// submit.
     pub const fn fills_beside_compute(self) -> bool {
         match self {
-            BackendName::Cuda | BackendName::Vulkan => true,
+            BackendName::Cuda | BackendName::Hip | BackendName::Vulkan => true,
             BackendName::Cpu | BackendName::Metal => false,
         }
     }
@@ -195,7 +203,7 @@ impl BackendName {
     /// transfer/compute access on lent bank allocations.
     pub const fn supports_async_tier_dma(self) -> bool {
         match self {
-            BackendName::Cuda | BackendName::Vulkan => true,
+            BackendName::Cuda | BackendName::Hip | BackendName::Vulkan => true,
             BackendName::Cpu | BackendName::Metal => false,
         }
     }
@@ -204,17 +212,17 @@ impl BackendName {
     /// to bound per-pass activation and staging VRAM on tight devices.
     pub const fn supports_prefill_chunk_div(self) -> bool {
         match self {
-            BackendName::Cuda => true,
+            BackendName::Cuda | BackendName::Hip => true,
             BackendName::Cpu | BackendName::Metal | BackendName::Vulkan => false,
         }
     }
 
     /// Whether a sampled graph run stamps the device's time at its plan's
-    /// marks (`NativeSpans`): CUDA with events and Vulkan with timestamps.
-    /// Metal and the CPU have no span timing.
+    /// marks (`NativeSpans`): CUDA and HIP with events and Vulkan with
+    /// timestamps. Metal and the CPU have no span timing.
     pub const fn times_spans(self) -> bool {
         match self {
-            BackendName::Cuda | BackendName::Vulkan => true,
+            BackendName::Cuda | BackendName::Hip | BackendName::Vulkan => true,
             BackendName::Cpu | BackendName::Metal => false,
         }
     }
@@ -237,17 +245,18 @@ impl BackendName {
     pub const fn repeats_launches(self) -> bool {
         match self {
             BackendName::Metal | BackendName::Vulkan => true,
-            BackendName::Cpu | BackendName::Cuda => false,
+            BackendName::Cpu | BackendName::Cuda | BackendName::Hip => false,
         }
     }
 
     /// Whether a launch with a written grid (`grid (w)`) is authored as the
     /// body of one block ([`written_grid_block`]), which the runtime's
-    /// generated kernel runs over the grid's blocks: CUDA has no indirect
-    /// launch. Elsewhere the launch is the kernel, dispatched indirectly.
+    /// generated kernel runs over the grid's blocks: CUDA and HIP have no
+    /// indirect launch. Elsewhere the launch is the kernel, dispatched
+    /// indirectly.
     pub const fn authors_written_grid_blocks(self) -> bool {
         match self {
-            BackendName::Cuda => true,
+            BackendName::Cuda | BackendName::Hip => true,
             BackendName::Cpu | BackendName::Metal | BackendName::Vulkan => false,
         }
     }
@@ -320,6 +329,7 @@ pub fn written_grid_block(kernel: &str) -> String {
 pub enum SourceDialect {
     Metal,
     Cuda,
+    Hip,
     Vulkan,
 }
 
@@ -6999,6 +7009,7 @@ pub fn requested_test_backend() -> Option<BackendName> {
         "cpu" => BackendName::Cpu,
         "metal" => BackendName::Metal,
         "cuda" => BackendName::Cuda,
+        "hip" => BackendName::Hip,
         "vulkan" => BackendName::Vulkan,
         _ => panic!("unknown SEISMIC_TEST_BACKEND {name:?}"),
     })

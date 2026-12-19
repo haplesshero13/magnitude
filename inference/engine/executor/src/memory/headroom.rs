@@ -187,7 +187,7 @@ impl DiscreteCacheReservePolicy {
     /// Derive the discrete elastic-cache reserve policy once from `executor`.
     pub fn for_discrete_executor(executor: &Executor) -> Self {
         match executor.backend() {
-            BackendName::Cuda | BackendName::Vulkan if executor.is_wddm() => Self::WddmLocal,
+            BackendName::Cuda | BackendName::Hip | BackendName::Vulkan if executor.is_wddm() => Self::WddmLocal,
             BackendName::Vulkan => Self::TtmSpill,
             _ => Self::Fixed,
         }
@@ -649,7 +649,7 @@ impl StoreReservePolicy {
                 .and_then(|path| topology.store(path.store()))
                 .map_or(device_stable_bytes, |s| s.capacity().value);
             let fixed_reserve = match (policy, executor.backend()) {
-                (DiscreteCacheReservePolicy::Fixed, BackendName::Cuda) => {
+                (DiscreteCacheReservePolicy::Fixed, BackendName::Cuda | BackendName::Hip) => {
                     discrete_cuda_elastic_headroom(physical_vram)
                         .saturating_sub(device_limit.reserve_bytes.unwrap_or(0))
                 }

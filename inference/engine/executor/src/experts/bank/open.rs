@@ -494,7 +494,7 @@ impl ExpertBank {
                     .map_err(|error| format!("a layer's resident policy view failed: {error}"))
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let mirror = (charges.device().backend() == seismic::BackendName::Cuda && plan.tiered())
+        let mirror = (matches!(charges.device().backend(), seismic::BackendName::Cuda | seismic::BackendName::Hip) && plan.tiered())
             .then(|| crate::experts::mirror::DeviceTableMirror::open(charges, plan, &layout))
             .transpose()?;
         let floor = allocate_placed(charges, plan, std::num::NonZeroU64::MIN)
@@ -1127,7 +1127,7 @@ fn watch(
             steps.events().clone(),
         )
         .with_stacks(stack_of);
-        if charges.device().backend() == seismic::BackendName::Cuda && plan.shared_decode_stage_spec().is_some() {
+        if matches!(charges.device().backend(), seismic::BackendName::Cuda | seismic::BackendName::Hip) && plan.shared_decode_stage_spec().is_some() {
             let mut groups: Vec<Option<Vec<crate::experts::transport::GpuRepackRegion>>> =
                 Vec::with_capacity(plan.groups().len());
             let mut any_repack = false;

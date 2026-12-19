@@ -61,6 +61,7 @@ members = [
   "seismic/backends/metal",
   "seismic/backends/cpu",
   "seismic/backends/cuda",
+  "seismic/backends/hip",
   "seismic/backends/vulkan",
   "seismic/cli",
   "seismic/compiler",
@@ -104,6 +105,7 @@ default-members = [
   "seismic/backends/metal",
   "seismic/backends/cpu",
   "seismic/backends/cuda",
+  "seismic/backends/hip",
   "seismic/cli",
   "seismic/compiler",
   "seismic/memory",
@@ -159,6 +161,7 @@ magnitude-kernels-cpu = { path = "engine/kernels-cpu" }
 seismic-metal = { path = "seismic/backends/metal" }
 seismic-cpu = { path = "seismic/backends/cpu" }
 seismic-cuda = { path = "seismic/backends/cuda" }
+seismic-hip = { path = "seismic/backends/hip" }
 seismic-vulkan = { path = "seismic/backends/vulkan" }
 seismic-compiler = { path = "seismic/compiler" }
 seismic-memory = { path = "seismic/memory" }

@@ -29,6 +29,12 @@ native import_dense for cuda from "cuda/import_dense.cu":
         threadgroups (ceil_div(ceil_div(K, 4), 256), min(N, device.max_grid_y), min(B, device.max_grid_z))
         threads_per_threadgroup (256, 1, 1)
 
+native import_dense for hip from "hip/import_dense.hip":
+    records (result 0)
+    launch import_dense:
+        threadgroups (ceil_div(ceil_div(K, 4), 256), min(N, device.max_grid_y), min(B, device.max_grid_z))
+        threads_per_threadgroup (256, 1, 1)
+
 
 # The packing bound of a resident [N, K] weight (`WeightPlan::bound`): per run
 # of the K / R columns that share a scale, the largest sum over one row's run
@@ -83,6 +89,12 @@ native repack_weight for metal from "metal/repack_weight.metal":
 # unit's columns (`unit_columns(U)`), a lane per row (the other 16 lanes help
 # stage and store), so it runs one stream of compile-time record words.
 native repack_weight for cuda from "cuda/repack_weight.cu":
+    records (result 0)
+    launch repack_weight:
+        threadgroups (ceil_div(K, 256) * (256 / unit_columns(U)), ceil_div(N, 16), B)
+        threads_per_threadgroup (32, 1, 1)
+
+native repack_weight for hip from "hip/repack_weight.hip":
     records (result 0)
     launch repack_weight:
         threadgroups (ceil_div(K, 256) * (256 / unit_columns(U)), ceil_div(N, 16), B)

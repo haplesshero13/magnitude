@@ -1755,8 +1755,14 @@ impl PlanShape {
     fn of(identity: u64, layout: Option<&NativeGraphLayout>, executable: &Executable) -> Self {
         let mut structure = Vec::new();
         for node in &executable.nodes {
-            if let NativeRoute::Cuda { .. } = &node.kernel.route {
-                super::cuda::launch_structure(&node.launches.geometry, &mut structure);
+            match &node.kernel.route {
+                NativeRoute::Cuda { .. } => {
+                    super::cuda::launch_structure(&node.launches.geometry, &mut structure);
+                }
+                NativeRoute::Hip { .. } => {
+                    super::hip::launch_structure(&node.launches.geometry, &mut structure);
+                }
+                _ => {}
             }
         }
         Self {
@@ -1771,7 +1777,7 @@ impl PlanShape {
     /// layout's on CUDA, its own elsewhere.
     pub(crate) fn keyed(&self, backend: BackendName) -> u64 {
         match backend {
-            BackendName::Cuda => self.layout,
+            BackendName::Cuda | BackendName::Hip => self.layout,
             BackendName::Vulkan | BackendName::Metal | BackendName::Cpu => self.identity,
         }
     }
@@ -1808,6 +1814,11 @@ pub fn recorded_census_of(
         BackendName::Cuda => (
             0,
             timelines.iter().map(|&node| super::cuda::timeline_nodes(node)).sum::<u64>()
+                + u64::from(!nodes.is_empty() && upload_mirror),
+        ),
+        BackendName::Hip => (
+            0,
+            timelines.iter().map(|&node| super::hip::timeline_nodes(node)).sum::<u64>()
                 + u64::from(!nodes.is_empty() && upload_mirror),
         ),
         BackendName::Vulkan | BackendName::Metal | BackendName::Cpu => (timelines.len() as u64, 0),
@@ -5645,14 +5656,22 @@ impl NativeGraphPlan {
     /// Whether its runs replay graphs: on CUDA all but a launched plan's,
     /// which launch call by call ([`NativeGraphDraft::seal_launched`]).
     fn graphed(&self) -> bool {
-        !(self.launched && super::backend_name(&self.device.kind) == BackendName::Cuda)
+        !(self.launched
+            && matches!(
+                super::backend_name(&self.device.kind),
+                BackendName::Cuda | BackendName::Hip
+            ))
     }
 
     /// Whether its run's graph holds the timeline nodes inside it, as nodes
-    /// of its own (`cuda::timeline_nodes`), rather than dividing there
-    /// (`graph_segments`): a graphed plan's on CUDA.
+    /// of its own (`cuda::timeline_nodes` / `hip::timeline_nodes`), rather than
+    /// dividing there (`graph_segments`): a graphed plan's on CUDA/HIP.
     pub(super) fn holds_timelines(&self) -> bool {
-        self.graphed() && super::backend_name(&self.device.kind) == BackendName::Cuda
+        self.graphed()
+            && matches!(
+                super::backend_name(&self.device.kind),
+                BackendName::Cuda | BackendName::Hip
+            )
     }
 
     /// Whether any written external port binds bytes overlapping any other
@@ -6211,8 +6230,10 @@ impl NativeGraphFamily {
             // On CUDA a graph holds its run's timeline nodes, so they are
             // part of the form one graph of the layout serves.
             assert!(
-                super::backend_name(&first.device.kind) != BackendName::Cuda
-                    || !layout_plans[0].graphed()
+                !matches!(
+                    super::backend_name(&first.device.kind),
+                    BackendName::Cuda | BackendName::Hip
+                ) || !layout_plans[0].graphed()
                     || layout_plans.iter().all(|plan| plan.topology.timelines == layout_plans[0].topology.timelines),
                 "a layout's plans hold the same timeline nodes"
             );
@@ -6491,7 +6512,7 @@ impl NativeGraphFamily {
     /// graph is recorded at its shape's first use, a bank shrink's step
     /// included, as any new shape's.
     pub fn records_decode_ahead(&self) -> bool {
-        self.cuda().is_some()
+        self.cuda().is_some() || self.hip().is_some()
     }
 
     /// The CUDA device its graphs are recorded on, none elsewhere.
@@ -6502,19 +6523,46 @@ impl NativeGraphFamily {
         }
     }
 
-    /// Record, ahead of them, every graph its decode launches in flight
-    /// replay that is not kept: on CUDA each layout's graphs for the most
-    /// runs of it any of its decode launches makes, for each live slot (a
-    /// launch in flight, as `LaunchGraphs::held` holds them), once the
-    /// device's queued work has drained where one is to be recorded, and
-    /// kept while those slots live, whatever other graphs a submission
-    /// releases (`graph_replays::Pinned`), so a step of it records none, a
-    /// bank shrink's step included; elsewhere a
-    /// graph is recorded at its shape's first use with no wait, and this
-    /// records nothing. Recording allocates nothing of the device's ledger
-    /// (its word nodes name the device's placeholder word), and memory the
-    /// driver refuses it is a capacity refusal.
+    /// The HIP device its graphs are recorded on, none elsewhere.
+    fn hip(&self) -> Option<&Arc<crate::backends::HipOpened>> {
+        match &self.device.kind {
+            crate::backends::OpenedKind::Hip(opened) => Some(opened),
+            _ => None,
+        }
+    }
+
     pub fn record_decode(&self) -> Result<(), TensorError> {
+        if let Some(opened) = self.hip() {
+            let _order = self
+                .device
+                .native
+                .order
+                .lock()
+                .expect("native submission order lock is never poisoned");
+            let replays = &self.device.native.hip_replays;
+            for &(layout, count) in &self.decode_layouts {
+                let graph = self.graphs.layout(layout);
+                let key = over_hip_placeholders(&graph, |_, runs, _| super::hip::run_key(runs))
+                    .map_err(TensorError::Execution)?;
+                let retained: Arc<dyn std::any::Any + Send + Sync> = Arc::new(graph.plans.clone());
+                replays
+                    .ensure(
+                        &key,
+                        count,
+                        self.graphs.flights(),
+                        self.device.native.graph_budget(),
+                        &retained,
+                        || opened.service().drain(),
+                        || {
+                            let (recorded, graph) = record_hip_layout(&graph)?;
+                            assert_eq!(recorded, key, "a layout's graph is of its key");
+                            Ok(graph)
+                        },
+                    )
+                    .map_err(TensorError::Execution)?;
+            }
+            return Ok(());
+        }
         let Some(opened) = self.cuda() else {
             return Ok(());
         };
@@ -7420,8 +7468,10 @@ impl NativeGraphSlot {
             }
         }
         self.plan.check_disjoint(&bindings, false)?;
-        let cross_port_alias = super::backend_name(&self.plan.device.kind) == BackendName::Cuda
-            && self.plan.has_cross_port_alias(&bindings);
+        let cross_port_alias = matches!(
+            super::backend_name(&self.plan.device.kind),
+            BackendName::Cuda | BackendName::Hip
+        ) && self.plan.has_cross_port_alias(&bindings);
         let mut timelines = Vec::with_capacity(bindings.timelines.len());
         let mut parks = Vec::new();
         for (node, (bound, &(position, kind))) in bindings
@@ -9634,6 +9684,31 @@ pub(super) fn layout_graph_cost_and_census(
 /// (`graph_replays::Replays::record`). Returns its shape's key with it.
 pub(super) fn record_layout(layout: &Arc<super::LayoutGraph>) -> Result<(Vec<u64>, seismic_cuda::direct::DirectGraph), ExecutionError> {
     over_placeholders(layout, |device, runs, placeholder| super::cuda::record_run(device, runs, placeholder))?
+}
+
+pub(super) fn record_hip_layout(layout: &Arc<super::LayoutGraph>) -> Result<(Vec<u64>, seismic_hip::direct::DirectGraph), ExecutionError> {
+    over_hip_placeholders(layout, |device, runs, placeholder| super::hip::record_run(device, runs, placeholder))?
+}
+
+fn over_hip_placeholders<R>(
+    layout: &Arc<super::LayoutGraph>,
+    f: impl FnOnce(&seismic_hip::Device, &[PlaceholderRun<'_>], &Allocation) -> R,
+) -> Result<R, ExecutionError> {
+    let plans = &layout.plans;
+    assert!(
+        plans.iter().all(|plan| plan.shape.layout == plans[0].shape.layout && plan.graphed()),
+        "a graph is one layout's, of plans that replay graphs"
+    );
+    let device = &plans[0].device;
+    let crate::backends::OpenedKind::Hip(opened) = &device.kind else {
+        unreachable!("only HIP records a HIP layout's graph");
+    };
+    let placeholder = device.native.recording_placeholder(device)?;
+    let runs = plans
+        .iter()
+        .map(|plan| PlaceholderRun { plan, placeholder: &placeholder, layout })
+        .collect::<Vec<_>>();
+    Ok(f(opened.service(), &runs, &placeholder))
 }
 
 /// `f` of a CUDA device, a run of each of `layout`'s plans over one

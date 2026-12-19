@@ -348,6 +348,9 @@ impl Former {
             BackendName::Cpu => Err(CoverageError::ToolchainUnavailable(
                 "CPU native implementations are Rust compiled with the program".into(),
             )),
+            BackendName::Hip => Err(CoverageError::ToolchainUnavailable(
+                "offline HIP formation coverage is not wired yet".into(),
+            )),
         }
     }
 

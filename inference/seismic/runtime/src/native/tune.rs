@@ -952,7 +952,7 @@ fn most_bytes(class: &Observed) -> Option<f64> {
 /// footprint.
 fn apart(device: &DeviceInner) -> bool {
     match &device.kind {
-        super::OpenedKind::Cuda(_) => true,
+        super::OpenedKind::Cuda(_) | super::OpenedKind::Hip(_) => true,
         #[cfg(not(target_os = "macos"))]
         super::OpenedKind::Vulkan(_) => true,
         _ => false,
@@ -5818,7 +5818,9 @@ fn open_run(
     if implementation.launch_scoped()
         && !matches!(
             backend,
-            seismic_lang::registry::BackendName::Metal | seismic_lang::registry::BackendName::Cuda
+            seismic_lang::registry::BackendName::Metal
+                | seismic_lang::registry::BackendName::Cuda
+                | seismic_lang::registry::BackendName::Hip
         )
     {
         return Err(TuneError::Declaration(format!(
@@ -8179,6 +8181,7 @@ pub fn implementation_digest(
         #[cfg(target_os = "macos")]
         crate::backends::OpenedKind::Metal(opened) => Some(super::metal_dialect(opened)),
         crate::backends::OpenedKind::Cuda(opened) => Some(super::cuda_dialect(opened)),
+        crate::backends::OpenedKind::Hip(opened) => Some(super::hip_dialect(opened)),
         #[cfg(not(target_os = "macos"))]
         crate::backends::OpenedKind::Vulkan(opened) => {
             Some(super::abi::Dialect::Vulkan(opened.features()))
@@ -8297,6 +8300,13 @@ pub fn kernel_digest(
             digest.update(format!("nvrtc {major}.{minor};").as_bytes());
             digest.update(seismic_cuda::nvrtc::COMPILE_OPTIONS.join(" ").as_bytes());
             Some(super::abi::Dialect::Cuda(super::abi::CudaFeatures::unopened()))
+        }
+        BackendName::Hip => {
+            let (major, minor) = seismic_hip::hiprtc::release()
+                .map_err(|error| declaration(format!("HIPRTC is unavailable: {error}")))?;
+            digest.update(format!("hiprtc {major}.{minor};").as_bytes());
+            digest.update(seismic_hip::hiprtc::COMPILE_OPTIONS.join(" ").as_bytes());
+            Some(super::abi::Dialect::Hip(super::abi::HipFeatures::unopened()))
         }
         // The lane count is a value the prefix states, not a feature: any
         // one renders the same source otherwise.

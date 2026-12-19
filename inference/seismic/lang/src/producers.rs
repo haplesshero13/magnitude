@@ -311,6 +311,7 @@ fn declarations(backend: BackendName, text: &str) -> Declarations {
 /// and GPU predicate header generation (`seismic-native-library/build.rs`).
 pub const METAL_DECL: &str = include_str!("../producers/metal.decl");
 pub const CUDA_DECL: &str = include_str!("../producers/cuda.decl");
+pub const HIP_DECL: &str = include_str!("../producers/hip.decl");
 pub const VULKAN_DECL: &str = include_str!("../producers/vulkan.decl");
 pub const CPU_DECL: &str = include_str!("../producers/cpu.decl");
 
@@ -318,6 +319,8 @@ static METAL: LazyLock<Declarations> =
     LazyLock::new(|| declarations(BackendName::Metal, METAL_DECL));
 static CUDA: LazyLock<Declarations> =
     LazyLock::new(|| declarations(BackendName::Cuda, CUDA_DECL));
+static HIP: LazyLock<Declarations> =
+    LazyLock::new(|| declarations(BackendName::Hip, HIP_DECL));
 static VULKAN: LazyLock<Declarations> =
     LazyLock::new(|| declarations(BackendName::Vulkan, VULKAN_DECL));
 static CPU: LazyLock<Declarations> =
@@ -329,6 +332,7 @@ pub fn declaration(form: Form) -> &'static Declaration {
     let table = match form.backend() {
         BackendName::Metal => &METAL,
         BackendName::Cuda => &CUDA,
+        BackendName::Hip => &HIP,
         BackendName::Vulkan => &VULKAN,
         BackendName::Cpu => &CPU,
     };
@@ -359,6 +363,7 @@ mod tests {
         for (backend, table) in [
             (BackendName::Metal, &METAL),
             (BackendName::Cuda, &CUDA),
+            (BackendName::Hip, &HIP),
             (BackendName::Vulkan, &VULKAN),
             (BackendName::Cpu, &CPU),
         ] {

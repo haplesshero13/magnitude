@@ -498,7 +498,7 @@ impl DecodedHistoryForm {
             {
                 Some(Self::Windowed)
             }
-            BackendName::Cuda
+            BackendName::Cuda | BackendName::Hip
                 if !selected && matches!(head_width, 32 | 64 | 128 | 256 | 512) =>
             {
                 Some(Self::Staged)

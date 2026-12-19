@@ -92,6 +92,12 @@ native embedding_rows for cuda from "cuda/embedding_rows.cu":
         threadgroups (M, 1, 1)
         threads_per_threadgroup (128, 1, 1)
 
+native embedding_rows for hip from "hip/embedding_rows.hip":
+    static (D)
+    launch embedding_rows:
+        threadgroups (M, 1, 1)
+        threads_per_threadgroup (128, 1, 1)
+
 # Conditioned features are already F32 model-width rows. This entry owns the
 # device-to-device publication into the selected embedding rows.
 fn conditioning_overlay[M, D](input: &tensor[M, D] f32, out: &mut tensor[M, D] f32):
@@ -105,6 +111,11 @@ native conditioning_overlay for metal from "metal/conditioning_overlay.metal":
         threads_per_threadgroup (256, 1, 1)
 
 native conditioning_overlay for cuda from "cuda/conditioning_overlay.cu":
+    launch conditioning_overlay:
+        threadgroups (ceil_div(D, 1024), min(M, device.max_grid_y), 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native conditioning_overlay for hip from "hip/conditioning_overlay.hip":
     launch conditioning_overlay:
         threadgroups (ceil_div(D, 1024), min(M, device.max_grid_y), 1)
         threads_per_threadgroup (256, 1, 1)
@@ -179,6 +190,13 @@ native stored_rows for cuda from "cuda/stored_rows.cu":
         threadgroups (min(M, device.max_grid_x), ceil_div(W, 256), 1)
         threads_per_threadgroup (256, 1, 1)
 
+native stored_rows for hip from "hip/stored_rows.hip":
+    static (W)
+    records (slots)
+    launch stored_rows:
+        threadgroups (min(M, device.max_grid_x), ceil_div(W, 256), 1)
+        threads_per_threadgroup (256, 1, 1)
+
 native stored_rows for vulkan from "vulkan/stored_rows.comp":
     static (W)
     records (slots)
@@ -214,6 +232,11 @@ native selection_notice for cuda from "cuda/selection_notice.cu":
         threadgroups (ceil_div(M, 256), 1, 1)
         threads_per_threadgroup (256, 1, 1)
 
+native selection_notice for hip from "hip/selection_notice.hip":
+    launch selection_notice:
+        threadgroups (ceil_div(M, 256), 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+
 native selection_notice for vulkan from "vulkan/selection_notice.comp":
     launch selection_notice:
         threadgroups (ceil_div(M, 256), 1, 1)
@@ -236,6 +259,11 @@ native feature_copy for metal from "metal/feature_copy.metal":
         threads_per_threadgroup (256, 1, 1)
 
 native feature_copy for cuda from "cuda/feature_copy.cu":
+    launch feature_copy:
+        threadgroups (ceil_div(M * ceil_div(D, max(1, 16 / max(1, dense_bytes(A)))), 256), 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native feature_copy for hip from "hip/feature_copy.hip":
     launch feature_copy:
         threadgroups (ceil_div(M * ceil_div(D, max(1, 16 / max(1, dense_bytes(A)))), 256), 1, 1)
         threads_per_threadgroup (256, 1, 1)

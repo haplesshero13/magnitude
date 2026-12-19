@@ -177,7 +177,10 @@ pub const fn vram_gated_prefill_rows(
         return prefill.tokens();
     };
     let current_rows = prefill.tokens();
-    if !matches!(backend, seismic::BackendName::Cuda | seismic::BackendName::Metal) {
+    if !matches!(
+        backend,
+        seismic::BackendName::Cuda | seismic::BackendName::Hip | seismic::BackendName::Metal
+    ) {
         return current_rows;
     }
     if headroom_bytes >= PREFILL_4096_HEADROOM_BYTES {
@@ -258,7 +261,10 @@ pub const fn streamed_prefill_eligible(
     matches!(prefill, PrefillAllowance::Auto)
         && matches!(
             backend,
-            seismic::BackendName::Cuda | seismic::BackendName::Metal | seismic::BackendName::Cpu
+            seismic::BackendName::Cuda
+                | seismic::BackendName::Hip
+                | seismic::BackendName::Metal
+                | seismic::BackendName::Cpu
         )
         && base_slots >= STREAMED_PREFILL_MIN_BASE_SLOTS
         && base_slots * 2 >= ceiling
@@ -681,7 +687,9 @@ fn resource_limits(
     // Larger prefill classes have a served gain and VRAM headroom gate on
     // CUDA and Metal. Other backends retain their 512-row admission bound.
     let admitted = match backend {
-        seismic::BackendName::Cuda | seismic::BackendName::Metal => MAX_CLASS_ROWS,
+        seismic::BackendName::Cuda | seismic::BackendName::Hip | seismic::BackendName::Metal => {
+            MAX_CLASS_ROWS
+        }
         _ => 512,
     };
     if max_launch_rows > admitted {
@@ -739,9 +747,10 @@ pub struct MeshExecutionPlan<C: HeldCharge> {
 fn selector_tie_key(selector: seismic::ExecutorSelector) -> (u8, u64, [u8; 16]) {
     match selector {
         seismic::ExecutorSelector::Cuda { uuid } => (0, 0, uuid),
-        seismic::ExecutorSelector::Metal { registry_id } => (1, registry_id, [0; 16]),
-        seismic::ExecutorSelector::Vulkan { uuid } => (2, 0, uuid),
-        seismic::ExecutorSelector::HostCpu => (3, 0, [0; 16]),
+        seismic::ExecutorSelector::Hip { uuid } => (1, 0, uuid),
+        seismic::ExecutorSelector::Metal { registry_id } => (2, registry_id, [0; 16]),
+        seismic::ExecutorSelector::Vulkan { uuid } => (3, 0, uuid),
+        seismic::ExecutorSelector::HostCpu => (4, 0, [0; 16]),
     }
 }
 
@@ -759,7 +768,8 @@ fn physical_tie_key<'a>(
 
 fn auto_mesh_backend_rank(b: seismic::BackendName) -> u8 {
     match b {
-        seismic::BackendName::Cuda => 3,
+        seismic::BackendName::Cuda => 4,
+        seismic::BackendName::Hip => 3,
         seismic::BackendName::Metal => 2,
         seismic::BackendName::Vulkan => 1,
         seismic::BackendName::Cpu => 0,
@@ -1616,7 +1626,7 @@ fn estimated_unit_rates(
     kind: seismic::ExecutorKind,
 ) -> (f64, f64) {
     match backend {
-        seismic::BackendName::Cuda => match kind {
+        seismic::BackendName::Cuda | seismic::BackendName::Hip => match kind {
             seismic::ExecutorKind::DiscreteGpu => (10.5e9, 1.25e12),
             _ => (6.0e9, 0.6e12),
         },
@@ -2156,7 +2166,7 @@ pub fn device_capability_for_device(
     };
     let (bw_per_unit, flops_per_unit) = estimated_unit_rates(dev.info.backend(), dev.info.kind());
     let launch_overhead_seconds = match dev.info.backend() {
-        seismic::BackendName::Cuda => match dev.info.kind() {
+        seismic::BackendName::Cuda | seismic::BackendName::Hip => match dev.info.kind() {
             seismic::ExecutorKind::DiscreteGpu => 10e-6,
             _ => 12e-6,
         },

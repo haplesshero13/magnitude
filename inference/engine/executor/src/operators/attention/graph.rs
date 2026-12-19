@@ -554,7 +554,7 @@ impl CheckedSelectionEntries {
 fn admit_lane_roundings(binding: AttentionBinding, backend: seismic::BackendName) -> Result<(), String> {
     use seismic::BackendName;
     match backend {
-        BackendName::Metal | BackendName::Cuda => {}
+        BackendName::Metal | BackendName::Cuda | BackendName::Hip => {}
         BackendName::Cpu | BackendName::Vulkan => return Ok(()),
     }
     let width = binding.shape.widths.width;

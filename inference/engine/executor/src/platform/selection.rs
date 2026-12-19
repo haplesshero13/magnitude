@@ -34,9 +34,10 @@ pub enum DeviceRequest {
 }
 
 /// The automatic backend order.
-pub const AUTOMATIC_BACKEND_ORDER: [BackendName; 4] = [
+pub const AUTOMATIC_BACKEND_ORDER: [BackendName; 5] = [
     BackendName::Metal,
     BackendName::Cuda,
+    BackendName::Hip,
     BackendName::Vulkan,
     BackendName::Cpu,
 ];
@@ -58,7 +59,7 @@ impl fmt::Display for DeviceRequestParseError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
-            "invalid device `{}`: expected auto, metal, cuda, vulkan, cpu, or an exact selector (host-cpu, metal:<id>, cuda:<uuid>, vulkan:<uuid>)",
+            "invalid device `{}`: expected auto, metal, cuda, hip, vulkan, cpu, or an exact selector (host-cpu, metal:<id>, cuda:<uuid>, hip:<uuid>, vulkan:<uuid>)",
             self.0
         )
     }

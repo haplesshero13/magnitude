@@ -124,6 +124,10 @@ native gated_delta_project for cuda from "cuda/gated_delta_project.cu":
     static (H, PT, NM, NK, NV, W)
     project dense segmented (qkv_weight, gate_weight, alpha_weight, beta_weight) rows rms
 
+native gated_delta_project for hip from "hip/gated_delta_project.hip":
+    static (H, PT, NM, NK, NV, W)
+    project dense segmented (qkv_weight, gate_weight, alpha_weight, beta_weight) rows rms
+
 # Vulkan: the `dense` projection (segmented) over the normalized rows.
 native gated_delta_project for vulkan from "vulkan/gated_delta_project.comp":
     static (H, PT, NM, NK, NV, W)
@@ -416,6 +420,16 @@ native gated_delta_step for cuda from "cuda/gated_delta_step.cu":
         threadgroups (NV, W / (ROWS * WARPS), B)
         threads_per_threadgroup (WARPS * 32, 1, 1)
 
+native gated_delta_step for hip from "hip/gated_delta_step.hip":
+    static (NK, NV, W, C)
+    where W % 32 == 0 and NV % 4 == 0
+    scratch mixed bytes (M * NV * W * 4)
+    scratch arrivals bytes (NV * 4) sync
+    launch gated_delta_step:
+        params (ROWS in [2, 4] default 4, WARPS in [4, 8] default 8)
+        threadgroups (NV, W / (ROWS * WARPS), B)
+        threads_per_threadgroup (WARPS * 32, 1, 1)
+
 # Vulkan: the CUDA step. Workgroup (value head, state-row block, slot); each
 # subgroup holds ROWS state rows in registers for the whole slot. ROWS and
 # WARPS never change result bits. Shared: a span's prepared q | k | v
@@ -631,6 +645,23 @@ native gated_delta_chunk for cuda from "cuda/gated_delta_chunk.cu":
         threadgroups (M, 1, 1)
         threads_per_threadgroup (256, 1, 1)
 
+native gated_delta_chunk for hip from "hip/gated_delta_chunk.hip":
+    static (NK, NV, W, C)
+    where W % 32 == 0 and W <= 256 and W % ROWS == 0 and NV % NK == 0 and NV / NK <= 8 and NV % 4 == 0 and 3 * (96 * W + 32 * ROWS + 1680) + ROWS / 16 * 16 * 17 * 4 <= device.shared_bytes_per_group
+    scratch pieces bytes ((ceil_div(M, CUDA_CHUNK_PIECE) + B) * (NK * 96 * W + NV * (32 * W + 1168)))
+    scratch mixed bytes (M * NV * W * 4)
+    launch gated_delta_chunk_prepare:
+        threadgroups (ceil_div(M, CUDA_CHUNK_PIECE) + B, NK, 1)
+        threads_per_threadgroup (256, 1, 1)
+    launch gated_delta_chunk_scan:
+        params (ROWS in [32, 64, 128] default greatest where W % ROWS == 0 and 3 * (96 * W + 32 * ROWS + 1680) + ROWS / 16 * 16 * 17 * 4 <= device.shared_bytes_per_group and (NV * (W / ROWS) >= device.units or ROWS == 32))
+        threadgroups (W / ROWS, NV, B)
+        threads_per_threadgroup (2 * ROWS, 1, 1)
+        shared_bytes (3 * (96 * W + 32 * ROWS + 1680) + ROWS / 16 * 16 * 17 * 4)
+    launch gated_delta_chunk_gate:
+        threadgroups (M, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+
 # Vulkan: cooperative-matrix WY form over pieces of VULKAN_CHUNK_PIECE rows
 # when the device supports f16 16x16x16 cooperative matrices with wide
 # accumulators and 32-lane subgroups (matching CUDA's split-f16 WY form), and
@@ -796,6 +827,16 @@ native kimi_delta_step for cuda from "cuda/kimi_delta_step.cu":
         threadgroups (NV, W / (ROWS * WARPS), B)
         threads_per_threadgroup (WARPS * 32, 1, 1)
 
+native kimi_delta_step for hip from "hip/kimi_delta_step.hip":
+    static (NK, NV, W, C)
+    where W % 32 == 0 and NV % 4 == 0
+    scratch mixed bytes (M * NV * W * 4)
+    scratch arrivals bytes (NV * 4) sync
+    launch kimi_delta_step:
+        params (ROWS in [2, 4] default 4, WARPS in [4, 8] default 8)
+        threadgroups (NV, W / (ROWS * WARPS), B)
+        threads_per_threadgroup (WARPS * 32, 1, 1)
+
 # Vulkan: `gated_delta_step`'s launches; shared: a span's prepared q | k | v
 # channels, beta and the W decay factors of each row.
 native kimi_delta_step for vulkan from "vulkan/kimi_delta_step.comp":
@@ -878,6 +919,23 @@ native kimi_delta_chunk for metal from "metal/kimi_delta_chunk.metal":
 # K o exp G and K o exp(G_last - G) and the channels' exp(G_last), and the
 # scan stages those.
 native kimi_delta_chunk for cuda from "cuda/kimi_delta_chunk.cu":
+    static (NK, NV, W, C)
+    where W % 32 == 0 and W <= 128 and W % ROWS == 0 and NV % NK == 0 and NV / NK <= 8 and NV % 4 == 0 and 3 * (164 * W + 32 * ROWS + 1536) + ROWS / 16 * 16 * 17 * 4 <= device.shared_bytes_per_group
+    scratch pieces bytes ((ceil_div(M, CUDA_CHUNK_PIECE) + B) * NV * (196 * W + 1024))
+    scratch mixed bytes (M * NV * W * 4)
+    launch kimi_delta_chunk_prepare:
+        threadgroups (ceil_div(M, CUDA_CHUNK_PIECE) + B, NK, 1)
+        threads_per_threadgroup (256, 1, 1)
+    launch kimi_delta_chunk_scan:
+        params (ROWS in [32, 64, 128] default greatest where W % ROWS == 0 and 3 * (164 * W + 32 * ROWS + 1536) + ROWS / 16 * 16 * 17 * 4 <= device.shared_bytes_per_group and (2 * NV * (W / ROWS) >= device.units or ROWS == 32))
+        threadgroups (W / ROWS, NV, B)
+        threads_per_threadgroup (2 * ROWS, 1, 1)
+        shared_bytes (3 * (164 * W + 32 * ROWS + 1536) + ROWS / 16 * 16 * 17 * 4)
+    launch kimi_delta_chunk_gate:
+        threadgroups (M, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native kimi_delta_chunk for hip from "hip/kimi_delta_chunk.hip":
     static (NK, NV, W, C)
     where W % 32 == 0 and W <= 128 and W % ROWS == 0 and NV % NK == 0 and NV / NK <= 8 and NV % 4 == 0 and 3 * (164 * W + 32 * ROWS + 1536) + ROWS / 16 * 16 * 17 * 4 <= device.shared_bytes_per_group
     scratch pieces bytes ((ceil_div(M, CUDA_CHUNK_PIECE) + B) * NV * (196 * W + 1024))
@@ -1010,6 +1068,10 @@ native delta_product_project for metal from "metal/delta_product_project.metal":
         threads_per_threadgroup (256, 1, 1)
 
 native delta_product_project for cuda from "cuda/delta_product_project.cu":
+    static (H, PT, NM, NK, NV, DK, DV, P)
+    project dense segmented (qkv_weight, gate_weight, alpha_weight, beta_weight) rows rms
+
+native delta_product_project for hip from "hip/delta_product_project.hip":
     static (H, PT, NM, NK, NV, DK, DV, P)
     project dense segmented (qkv_weight, gate_weight, alpha_weight, beta_weight) rows rms
 
@@ -1220,6 +1282,18 @@ native delta_product_step for cuda from "cuda/delta_product_step.cu":
         threadgroups (NV, DV / (ROWS * WARPS), B)
         threads_per_threadgroup (WARPS * 32, 1, 1)
 
+native delta_product_step for hip from "hip/delta_product_step.hip":
+    static (NK, NV, DK, DV, P, C)
+    where DK % 32 == 0 and DV % 16 == 0 and NV % 4 == 0 and P >= 1 and P <= 4
+    scratch mixed bytes (M * NV * DV * 4)
+    scratch arrivals bytes (NV * 4) sync
+    launch delta_product_step:
+        params (ROWS in [2, 4] default greatest where DV % (ROWS * 8) == 0 and (NV * (DV / (ROWS * 8)) >= device.units or ROWS == 2),
+                WARPS in [4, 8] default greatest where DV % (ROWS * WARPS) == 0)
+        where DV % (ROWS * WARPS) == 0
+        threadgroups (NV, DV / (ROWS * WARPS), B)
+        threads_per_threadgroup (WARPS * 32, 1, 1)
+
 native delta_product_step for vulkan from "vulkan/delta_product_step.comp":
     static (NK, NV, DK, DV, P, C)
     params (ROWS in [2, 4] default 2, WARPS in [4, 8] default 4)
@@ -1286,6 +1360,23 @@ native delta_product_chunk for metal from "metal/delta_product_chunk.metal":
 # per piece), reusing tensor-core m16n8k16 split-f16 WY accumulation over
 # rectangular `[DV, DK]` state tiles.
 native delta_product_chunk for cuda from "cuda/delta_product_chunk.cu":
+    static (NK, NV, DK, DV, P, C)
+    where DK % 32 == 0 and DK <= 256 and DV % 32 == 0 and DV <= 256 and DV % ROWS == 0 and NV % NK == 0 and NV / NK <= 8 and NV % 4 == 0 and P >= 1 and P <= 4 and 3 * (96 * DK + 32 * ROWS + 1680) + ROWS / 16 * 16 * 17 * 4 <= device.shared_bytes_per_group
+    scratch pieces bytes ((ceil_div(M, 16 / P) + B) * (NK * 96 * DK + NV * (64 * DV + 2304)))
+    scratch mixed bytes (M * NV * DV * 4)
+    launch delta_product_chunk_prepare:
+        threadgroups (ceil_div(M, 16 / P) + B, NK, 1)
+        threads_per_threadgroup (256, 1, 1)
+    launch delta_product_chunk_scan:
+        params (ROWS in [32, 64] default greatest where DV % ROWS == 0 and 3 * (96 * DK + 32 * ROWS + 1680) + ROWS / 16 * 16 * 17 * 4 <= device.shared_bytes_per_group)
+        threadgroups (DV / ROWS, NV, B)
+        threads_per_threadgroup (2 * ROWS, 1, 1)
+        shared_bytes (3 * (96 * DK + 32 * ROWS + 1680) + ROWS / 16 * 16 * 17 * 4)
+    launch delta_product_chunk_gate:
+        threadgroups (M, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native delta_product_chunk for hip from "hip/delta_product_chunk.hip":
     static (NK, NV, DK, DV, P, C)
     where DK % 32 == 0 and DK <= 256 and DV % 32 == 0 and DV <= 256 and DV % ROWS == 0 and NV % NK == 0 and NV / NK <= 8 and NV % 4 == 0 and P >= 1 and P <= 4 and 3 * (96 * DK + 32 * ROWS + 1680) + ROWS / 16 * 16 * 17 * 4 <= device.shared_bytes_per_group
     scratch pieces bytes ((ceil_div(M, 16 / P) + B) * (NK * 96 * DK + NV * (64 * DV + 2304)))

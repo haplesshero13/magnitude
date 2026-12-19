@@ -1373,7 +1373,7 @@ impl PreparedBlockAttnRes {
             rms_concat::native_entry_with(rms_concat::Elements { A: activation }),
             &[],
         )?;
-        let fuse_controller_gates = device.backend() == seismic::BackendName::Cuda;
+        let fuse_controller_gates = matches!(device.backend(), seismic::BackendName::Cuda | seismic::BackendName::Hip);
         let rms_concat_project = if fuse_controller_gates && activation == Element::bf16() {
             Some(prepare_kernel(
                 device,

@@ -1633,7 +1633,7 @@ fn discrete_own_cache_reserve(
             crate::memory::supply::wddm_local_cache_reserve(capacity)
         }
         DiscreteCacheReservePolicy::Fixed => match executor.backend() {
-            seismic::BackendName::Cuda => {
+            seismic::BackendName::Cuda | seismic::BackendName::Hip => {
                 crate::memory::supply::discrete_cuda_elastic_headroom(capacity)
             }
             _ => 0,

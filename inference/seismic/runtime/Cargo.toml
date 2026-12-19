@@ -20,6 +20,7 @@ seismic-memory.workspace = true
 seismic-threads.workspace = true
 seismic-native-cpu.workspace = true
 seismic-cuda.workspace = true
+seismic-hip.workspace = true
 # Offline formation coverage forms Vulkan sources on every host.
 seismic-vulkan = { workspace = true, optional = true }
 opentelemetry = "0.33.0"

@@ -214,7 +214,7 @@ impl<'a, G: GraphDraft + 'a> Clone for BankGraphEntries<'a, G> {
 /// unconditionally overwrites every `(m, k)` cell and must NEVER seal or execute
 /// `RunStage::DecodeHits`.
 pub(crate) fn routed_down_project_supports_masked_write(backend: seismic::BackendName) -> bool {
-    matches!(backend, seismic::BackendName::Cuda | seismic::BackendName::Vulkan)
+    matches!(backend, seismic::BackendName::Cuda | seismic::BackendName::Hip | seismic::BackendName::Vulkan)
 }
 
 impl<'a, G: GraphDraft + 'a> BankGraphEntries<'a, G> {

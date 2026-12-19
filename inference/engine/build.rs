@@ -7,6 +7,7 @@
 const GPU_SHADER_DIRS: &[&str] = &[
     "engine/kernels/kernels/metal",
     "engine/kernels/kernels/cuda",
+    "engine/kernels/kernels/hip",
     "engine/kernels/kernels/vulkan",
 ];
 

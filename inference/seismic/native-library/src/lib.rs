@@ -10,36 +10,11 @@ use seismic_lang::checked::{CheckedModule, SourceSet};
 use seismic_lang::source::{CapturedAsset, LoadError, Loaded, NativeAssets};
 use std::path::{Path, PathBuf};
 
-/// Seismic's native library: `(name, text)`, included as `<seismic/<name>>`. A
-/// name's extension selects its backend (`.h` Metal, `.cuh` CUDA, `.glsl`
-/// Vulkan).
-pub const NATIVE_LIBRARY: &[(&str, &str)] = &[
-    ("element.h", include_str!("../metal/element.h")),
-    ("coherent.h", include_str!("../metal/coherent.h")),
-    ("packets.h", include_str!("../metal/packets.h")),
-    ("gather.h", include_str!("../metal/gather.h")),
-    ("slab.h", include_str!("../metal/slab.h")),
-    ("forms.h", include_str!("../metal/forms.h")),
-    ("activation.h", include_str!("../metal/activation.h")),
-    ("repack.h", include_str!("../metal/repack.h")),
-    ("producers.h", include_str!(concat!(env!("OUT_DIR"), "/producers.h"))),
-    ("tables.h", include_str!(concat!(env!("OUT_DIR"), "/tables.h"))),
-    ("element.cuh", include_str!("../cuda/element.cuh")),
-    ("packets.cuh", include_str!("../cuda/packets.cuh")),
-    ("slab.cuh", include_str!("../cuda/slab.cuh")),
-    ("producers.cuh", include_str!(concat!(env!("OUT_DIR"), "/producers.cuh"))),
-    ("tables.cuh", include_str!(concat!(env!("OUT_DIR"), "/tables.cuh"))),
-    ("rows16.cuh", include_str!("../cuda/rows16.cuh")),
-    ("gather.cuh", include_str!("../cuda/gather.cuh")),
-    ("activation.cuh", include_str!("../cuda/activation.cuh")),
-    ("repack.cuh", include_str!("../cuda/repack.cuh")),
-    ("element.glsl", include_str!("../vulkan/element.glsl")),
-    ("packets.glsl", include_str!("../vulkan/packets.glsl")),
-    ("slab.glsl", include_str!("../vulkan/slab.glsl")),
-    ("activation.glsl", include_str!("../vulkan/activation.glsl")),
-    ("repack.glsl", include_str!("../vulkan/repack.glsl")),
-    ("producers.glsl", include_str!(concat!(env!("OUT_DIR"), "/producers.glsl"))),
-];
+// Seismic's native library: `(name, text)`, included as `<seismic/<name>>`. A
+// name's extension selects its backend (`.h` Metal, `.cuh` CUDA/HIP, `.glsl`
+// Vulkan; HIP headers are stored under `"hip/<name>"` and preferred when
+// expanding `BackendName::Hip` assets).
+include!(concat!(env!("OUT_DIR"), "/native_library.rs"));
 
 /// The layout of the Vulkan tables buffer (`seismic_tables_t`), the
 /// bindings of its tables and each grid's and codebook's words: every Vulkan

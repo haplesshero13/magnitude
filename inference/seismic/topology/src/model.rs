@@ -136,6 +136,13 @@ pub enum ReportedBy {
     CudaUsableMemory,
     /// `cuMemGetInfo` free memory of an opened discrete device.
     CudaFree,
+    /// `hipDeviceTotalMem`: memory of the exposed HIP device.
+    HipTotalMemory,
+    /// The memory a HIP device lets this process use
+    /// (`seismic_hip::usable_memory_bytes`).
+    HipUsableMemory,
+    /// `hipMemGetInfo` free memory of an opened discrete HIP device.
+    HipFree,
     /// The size of one Vulkan memory heap.
     VulkanHeap,
     /// `VK_EXT_memory_budget`: the heaps' budgets less their usage, attributed
@@ -151,6 +158,9 @@ pub enum ReportedBy {
     /// CUDA's device total less the dedicated memory the OS reports for
     /// its adapter.
     CudaTotalBeyondDedicated,
+    /// HIP's device total less the dedicated memory the OS reports for
+    /// its adapter.
+    HipTotalBeyondDedicated,
     /// DXGI `DXGI_ADAPTER_DESC1::DedicatedVideoMemory` and
     /// `DedicatedSystemMemory` together: the memory the OS does not manage
     /// that it reports as the adapter's.

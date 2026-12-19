@@ -1197,8 +1197,11 @@ pub(crate) fn check_closed<E>(
                         continue;
                     }
                     let source = read(&entry.name, &implementation).map_err(CheckFailure::Read)?;
-                    if let (Some(kind), Some(text), crate::registry::BackendName::Cuda) =
-                        (native.projected_rows, source.as_deref(), backend)
+                    if let (
+                        Some(kind),
+                        Some(text),
+                        crate::registry::BackendName::Cuda | crate::registry::BackendName::Hip,
+                    ) = (native.projected_rows, source.as_deref(), backend)
                     {
                         if let Err(message) = crate::native_source::check_rows_kind(kind, text) {
                             native_diagnostics.push(SourceDiagnostic::new(

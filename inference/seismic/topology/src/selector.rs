@@ -14,6 +14,8 @@ pub enum ExecutorSelector {
     Metal { registry_id: u64 },
     /// The CUDA device of this device UUID.
     Cuda { uuid: [u8; 16] },
+    /// The HIP device of this device UUID.
+    Hip { uuid: [u8; 16] },
     /// The Vulkan device of this device UUID.
     Vulkan { uuid: [u8; 16] },
 }
@@ -25,6 +27,7 @@ impl ExecutorSelector {
             Self::HostCpu => BackendName::Cpu,
             Self::Metal { .. } => BackendName::Metal,
             Self::Cuda { .. } => BackendName::Cuda,
+            Self::Hip { .. } => BackendName::Hip,
             Self::Vulkan { .. } => BackendName::Vulkan,
         }
     }
@@ -36,6 +39,7 @@ impl fmt::Display for ExecutorSelector {
             Self::HostCpu => return f.write_str("host-cpu"),
             Self::Metal { registry_id } => return write!(f, "metal:{registry_id:016x}"),
             Self::Cuda { uuid } => ("cuda", uuid),
+            Self::Hip { uuid } => ("hip", uuid),
             Self::Vulkan { uuid } => ("vulkan", uuid),
         };
         write!(f, "{backend}:")?;
@@ -86,6 +90,7 @@ impl FromStr for ExecutorSelector {
         }
         match backend {
             "cuda" => Ok(Self::Cuda { uuid }),
+            "hip" => Ok(Self::Hip { uuid }),
             "vulkan" => Ok(Self::Vulkan { uuid }),
             _ => Err(invalid()),
         }

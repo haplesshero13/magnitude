@@ -184,6 +184,15 @@ pub(crate) fn try_prepare(
                 host: None,
             }))
         }
+        OpenedKind::Hip(opened) => {
+            if opened.service().has_active_host_gated_flight() {
+                return Ok(None);
+            }
+            Ok(Some(MovePermit {
+                #[cfg(target_os = "macos")]
+                host: None,
+            }))
+        }
         #[cfg(not(target_os = "macos"))]
         OpenedKind::Vulkan(opened) => {
             if opened.service().has_parked_host_gate() {
@@ -419,6 +428,13 @@ fn encode_with_mode(
             Ok(Some(Committed::Cpu { outcome: Ok(()), interval: (start, super::trace::host_seconds()), launches: None }))
         }
         OpenedKind::Cuda(opened) => super::cuda::encode_moves_with(
+            opened.service(),
+            after,
+            steps,
+            mode,
+            |allocation, offset| device.allocation_address(allocation, offset),
+        ),
+        OpenedKind::Hip(opened) => super::hip::encode_moves_with(
             opened.service(),
             after,
             steps,

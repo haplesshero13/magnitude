@@ -1694,7 +1694,7 @@ impl GraphMemory {
     /// The terms `backend`'s cost holds.
     fn terms(backend: seismic::BackendName) -> &'static [&'static str] {
         match backend {
-            seismic::BackendName::Cuda => &["graph", "launch", "granule"],
+            seismic::BackendName::Cuda | seismic::BackendName::Hip => &["graph", "launch", "granule"],
             seismic::BackendName::Vulkan => &["launch", "chunk"],
             seismic::BackendName::Cpu | seismic::BackendName::Metal => &[],
         }
@@ -1727,7 +1727,7 @@ impl GraphMemory {
         };
         let values = values.into_iter().map(|value| value as u64).collect::<Vec<_>>();
         Ok(Some(match (backend, values.as_slice()) {
-            (seismic::BackendName::Cuda, &[graph, launch, granule]) => seismic::GraphCost::Pooled { graph, launch, granule },
+            (seismic::BackendName::Cuda | seismic::BackendName::Hip, &[graph, launch, granule]) => seismic::GraphCost::Pooled { graph, launch, granule },
             (seismic::BackendName::Vulkan, &[launch, chunk]) => seismic::GraphCost::Chunked { launch, chunk },
             (seismic::BackendName::Cpu | seismic::BackendName::Metal, &[]) => seismic::GraphCost::None,
             (backend, _) => unreachable!("{backend:?}'s graph memory holds its terms"),

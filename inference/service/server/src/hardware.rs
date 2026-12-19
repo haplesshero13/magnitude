@@ -38,6 +38,7 @@ pub fn execution_backend(backend: BackendName) -> ExecutionBackend {
         BackendName::Cpu => ExecutionBackend::Cpu,
         BackendName::Metal => ExecutionBackend::Metal,
         BackendName::Cuda => ExecutionBackend::Cuda,
+        BackendName::Hip => ExecutionBackend::Hip,
         BackendName::Vulkan => ExecutionBackend::Vulkan,
     }
 }
@@ -160,12 +161,16 @@ pub fn reported_by(by: ReportedBy) -> HardwareReportedBy {
             HardwareReportedBy::CudaUsableMemory
         }
         ReportedBy::CudaFree => HardwareReportedBy::CudaFree,
+        ReportedBy::HipTotalMemory => HardwareReportedBy::HipTotalMemory,
+        ReportedBy::HipUsableMemory => HardwareReportedBy::HipUsableMemory,
+        ReportedBy::HipFree => HardwareReportedBy::HipFree,
         ReportedBy::VulkanHeap => HardwareReportedBy::VulkanHeap,
         ReportedBy::VulkanHeapBudget => HardwareReportedBy::VulkanHeapBudget,
         ReportedBy::VulkanHeaps => HardwareReportedBy::VulkanHeaps,
         ReportedBy::VulkanHeapsBeyondDedicated => HardwareReportedBy::VulkanHeapsBeyondDedicated,
         ReportedBy::VulkanMaxAllocation => HardwareReportedBy::VulkanMaxAllocation,
         ReportedBy::CudaTotalBeyondDedicated => HardwareReportedBy::CudaTotalBeyondDedicated,
+        ReportedBy::HipTotalBeyondDedicated => HardwareReportedBy::HipTotalBeyondDedicated,
         ReportedBy::DxgiDedicatedMemory
         | ReportedBy::DxgiSharedSystemMemory
         | ReportedBy::DxgiNonLocalBudget

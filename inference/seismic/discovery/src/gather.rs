@@ -107,6 +107,18 @@ pub(crate) fn gather(paths: &[PathBuf], store: &dyn ArtifactStore) -> Result<Gat
         .collect();
     tracing::debug!(device_count = cuda.len(), "finished CUDA device discovery");
 
+    tracing::debug!("starting HIP device discovery");
+    let hip: Vec<_> = seismic_hip::topology::describe(&mut diagnostics)
+        .into_iter()
+        .map(|(mut report, pci)| {
+            report.host_node = pci.map_or(HostNode::Any, |location| {
+                host::device_node(&host::LiveSys, location)
+            });
+            report
+        })
+        .collect();
+    tracing::debug!(device_count = hip.len(), "finished HIP device discovery");
+
     #[cfg(not(target_os = "macos"))]
     let vulkan = {
         tracing::debug!("starting Vulkan device discovery");
@@ -193,6 +205,7 @@ pub(crate) fn gather(paths: &[PathBuf], store: &dyn ArtifactStore) -> Result<Gat
             cpu,
             metal,
             cuda,
+            hip,
             vulkan,
             adapters,
             volumes,

@@ -780,6 +780,261 @@ projection routed for cuda:
         threads_per_threadgroup (256, 1, 1)
         shared_bytes (COMBINE_DOWN_SHARED)
 
+projection routed for hip:
+    let DECODE_GROUPS = ceil_div(ceil_div(ceil_div(most(W, N), 16), TPW), 4 / KSPLIT) for choice | summed
+    let GATHER_GROUPS = ceil_div(ceil_div(ceil_div(most(W, N), 16), GATHER_TPW), 4 / GATHER_KSPLIT) for choice | summed
+    let INBLOCK_SMEM_LIMIT = max(1, min(device.shared_bytes_per_group, 49152) - 4096) for choice | summed
+    let SHARED_ROW_TABLE_RESERVE = sum(W, form(W, GEMV_RECORDS) * 8192 + (1 - form(W, GEMV_RECORDS)) * form(W, S8_ENTRIES) * 16384) for choice | summed
+    let SHARED_ROW_RESERVE = 8192 + 1024 + SHARED_ROW_TABLE_RESERVE for choice | summed
+    let SHARED_ROW_FITS_ALWAYS = 1 - min(1, (most(W, WIDTH) * SHARED_ROW_PAIR_BYTES / 2 + SHARED_ROW_RESERVE) / 49153) for choice | summed
+    let SHARED_ROW_FITS = 1 - min(1, (most(W, WIDTH) * SHARED_ROW_PAIR_BYTES / 2 + SHARED_ROW_RESERVE) / (device.shared_bytes_per_group + 1)) for choice | summed
+    let CHOICE_OP_BYTES = ceil_div(most(W, WIDTH) / 2 + most(W, WIDTH) / 16 + 4, 16) * 16 for choice
+    let CHOICE_NVFP4 = device.fp4_mma * (1 - min(1, sum(W, min(1, operands(W) / 3)))) * min(1, sum(W, min(1, operands(W)) - min(1, operands(W) / 3))) * (1 - min(1, (8 * CHOICE_OP_BYTES) / (INBLOCK_SMEM_LIMIT + 1))) for choice
+    let SUMMED_INBLOCK_SHARED = most(W, device.fp4_mma * (min(1, operands(W)) - min(1, operands(W) / 3)) * (1 - min(1, (8 * ceil_div(WIDTH / 2 + WIDTH / 16 + 4, 16) * 16) / (INBLOCK_SMEM_LIMIT + 1))) * M * ceil_div(WIDTH / 2 + WIDTH / 16 + 4, 16) * 16) for summed
+    let A_ROW = 144 - 48 * INT8 for grouped
+    let COEF_ROWS = (2 - STACKED) * 128 for grouped
+    let HALF_SM_SHARED = device.shared_bytes_per_unit / 2 for grouped
+    let EXPAND_CODES = sum(W, FIRST * (128 * row_bytes(W, codes, 64) + (2 - SERVED) * min(1, dense_bytes(W)) * (1 - min(1, dense_bytes(W) / 4)) * 128 * 128)) for grouped
+    let DOWN_CODES = sum(W, (1 - FIRST) * (128 * row_bytes(W, codes, 64) + min(1, dense_bytes(W)) * (1 - min(1, dense_bytes(W) / 4)) * 128 * 128)) for grouped
+    let EXPAND_RECORDS = sum(W, FIRST * 256 * 8 * ceil_div(row_bytes(W, coefficients, 256), 8)) for grouped
+    let DOWN_RECORDS = sum(W, (1 - FIRST) * 256 * 8 * ceil_div(row_bytes(W, coefficients, 256), 8)) for grouped
+    let EXPAND_COEF = SERVED * COEF_ROWS * most(W, FIRST * packed(W) * (1 - packed(W) * (1 - INT8) * (1 - form(W, GEMM_FOLD)) * (2 - axis(W, COEFF)) * (1 - min(1, axis(W, COEFF_BIAS))) * (1 - min(1, axis(W, COEFF_GROUP) / 17)) * (1 - min(1, row_bytes(W, codes, 64) / 33))) * 16 * ceil_div(4 * (64 / max(1, min(axis(W, COEFF_GROUP), 64))) * (2 - (2 - axis(W, COEFF)) * (1 - min(1, axis(W, COEFF_BIAS)))), 16)) for grouped
+    let DOWN_COEF = COEF_ROWS * most(W, (1 - FIRST) * packed(W) * (1 - packed(W) * (1 - INT8) * (1 - form(W, GEMM_FOLD)) * (2 - axis(W, COEFF)) * (1 - min(1, axis(W, COEFF_BIAS))) * (1 - min(1, axis(W, COEFF_GROUP) / 17)) * (1 - min(1, row_bytes(W, codes, 64) / 33))) * 16 * ceil_div(4 * (64 / max(1, min(axis(W, COEFF_GROUP), 64))) * (2 - (2 - axis(W, COEFF)) * (1 - min(1, axis(W, COEFF_BIAS)))), 16)) for grouped
+    let S8_EXPAND_3 = (1 - min(1, BM / 65)) * min(1, BM / 64) * STACKED * INT8 * (2 - SERVED) * min(1, device.shared_bytes_per_group / 98304) * (1 - min(1, (3 * (64 * A_ROW + EXPAND_CODES) + EXPAND_RECORDS + EXPAND_COEF) / 49153)) for grouped
+    let S8_DOWN_3 = (1 - min(1, DOWN_BM / 65)) * min(1, DOWN_BM / 64) * STACKED * INT8 * min(1, device.shared_bytes_per_group / 98304) * (1 - min(1, (3 * (64 * A_ROW + DOWN_CODES) + DOWN_RECORDS + DOWN_COEF) / 49153)) for grouped
+    let EXPAND_STAGES = 3 - min(1, BM / 64) + S8_EXPAND_3 for grouped
+    let DOWN_STAGES = 3 - min(1, DOWN_BM / 64) + S8_DOWN_3 for grouped
+    let NVFP4_EXPAND = min(1, sum(W, FIRST * (min(1, operands(W)) - min(1, operands(W) / 3))) / SERVED) for grouped
+    let NVFP4_DOWN = min(1, sum(W, (1 - FIRST) * (min(1, operands(W)) - min(1, operands(W) / 3)))) for grouped
+    let NVFP4_EXPAND_ACTIVE = device.fp4_mma * STACKED * (1 - INT8) * NVFP4_EXPAND for grouped
+    let NVFP4_DOWN_ACTIVE = device.fp4_mma * STACKED * (1 - INT8) * NVFP4_DOWN for grouped
+    let NVFP4_DOWN_FUSED = NVFP4_DOWN_ACTIVE * (1 - OPERAND) for grouped
+    let MXFP8_EXPAND = device.fp4_mma * STACKED * (1 - INT8) * min(1, sum(W, FIRST * min(1, operands(W) / 3)) / SERVED) for grouped
+    let MXFP8_DOWN = device.fp4_mma * STACKED * (1 - INT8) * min(1, sum(W, (1 - FIRST) * min(1, operands(W) / 3))) for grouped
+    let EXPAND_SHARED = MXFP8_EXPAND * ((EXPAND_STAGES + (SERVED - 1) * min(1, BM / 128)) * (BM * 64 + EXPAND_CODES) + EXPAND_RECORDS + 2 * BM * 16) + NVFP4_EXPAND_ACTIVE * ((3 + min(1, BM / 128)) * (BM * 48 + EXPAND_CODES) + EXPAND_RECORDS) + (1 - MXFP8_EXPAND - NVFP4_EXPAND_ACTIVE) * (EXPAND_STAGES * (BM * A_ROW + EXPAND_CODES) + EXPAND_RECORDS + EXPAND_COEF) for grouped
+    let DOWN_SHARED = MXFP8_DOWN * (DOWN_STAGES * (DOWN_BM * 64 + DOWN_CODES) + DOWN_RECORDS + 2 * DOWN_BM * 16) + NVFP4_DOWN_ACTIVE * ((3 + min(1, DOWN_BM / 128)) * (DOWN_BM * 48 + DOWN_CODES) + DOWN_RECORDS) + (1 - MXFP8_DOWN - NVFP4_DOWN_ACTIVE) * (DOWN_STAGES * (DOWN_BM * A_ROW + DOWN_CODES) + DOWN_RECORDS + DOWN_COEF) for grouped
+    let COMBINE_DOWN_SHARED = EXPAND_STAGES * (BM * A_ROW + DOWN_CODES) + DOWN_RECORDS + DOWN_COEF for grouped
+    let EXPAND_SHARED_64 = MXFP8_EXPAND * (2 * (64 * 64 + EXPAND_CODES) + EXPAND_RECORDS + 2 * 64 * 16) + NVFP4_EXPAND_ACTIVE * (3 * (64 * 48 + EXPAND_CODES) + EXPAND_RECORDS) + (1 - MXFP8_EXPAND - NVFP4_EXPAND_ACTIVE) * (2 * (64 * A_ROW + EXPAND_CODES) + EXPAND_RECORDS + EXPAND_COEF) for grouped
+    let EXPAND_SHARED_128 = MXFP8_EXPAND * ((2 + (SERVED - 1)) * (128 * 64 + EXPAND_CODES) + EXPAND_RECORDS + 2 * 128 * 16) + NVFP4_EXPAND_ACTIVE * (4 * (128 * 48 + EXPAND_CODES) + EXPAND_RECORDS) + (1 - MXFP8_EXPAND - NVFP4_EXPAND_ACTIVE) * (2 * (128 * A_ROW + EXPAND_CODES) + EXPAND_RECORDS + EXPAND_COEF) for grouped
+    let DOWN_SHARED_128 = MXFP8_DOWN * (2 * (128 * 64 + DOWN_CODES) + DOWN_RECORDS + 2 * 128 * 16) + NVFP4_DOWN_ACTIVE * (4 * (128 * 48 + DOWN_CODES) + DOWN_RECORDS) + (1 - MXFP8_DOWN - NVFP4_DOWN_ACTIVE) * (2 * (128 * A_ROW + DOWN_CODES) + DOWN_RECORDS + DOWN_COEF) for grouped
+    let Q_WARP = max(INT8, 1 - min(1, N / 8193)) for grouped
+    let TILE_BLOCKS = STACKED * B + (1 - STACKED) for grouped
+    let PRODUCT_ROWS = STACKED * B * T + (1 - STACKED) * M for grouped
+    params (TPW in [1, 2] default 1 for choice | summed,
+        arithmetic KSPLIT in [1, 2, 4] default least where (KSPLIT == 1 and (most(W, WIDTH) / (64 * 2) < 8 or (most(W, WIDTH) < 4096 and ceil_div(ceil_div(most(W, N), 16), 4) * (K + SHARED) >= 2 * device.units))) or (KSPLIT == 2 and (most(W, WIDTH) / (64 * 4) < 8 or ceil_div(ceil_div(most(W, N), 16), 4 / 2) * (K + SHARED) >= 2 * device.units)) or KSPLIT == 4 for choice,
+        arithmetic KSPLIT in [1, 2, 4] default least where (KSPLIT == 1 and (most(W, WIDTH) / (64 * 2) < 8 or ceil_div(ceil_div(most(W, N), 16), 4) * (K + SHARED) >= 2 * device.units)) or (KSPLIT == 2 and (most(W, WIDTH) / (64 * 4) < 8 or ceil_div(ceil_div(most(W, N), 16), 4 / 2) * (K + SHARED) >= 2 * device.units)) or KSPLIT == 4 for summed,
+        # Match single-row `KSPLIT`'s `2 * device.units` occupancy bar: gathered
+        # multi-row CTAs (`NB >= 1`) are heavier in registers than single-row
+        # decode CTAs, so demanding `4 * device.units` needlessly forces
+        # `GATHER_KSPLIT = 2` (halving N per CTA and adding SMEM K-reduction,
+        # 2-4x slower on high-SM GPUs) when 2+ waves already saturate the SMs.
+        arithmetic GATHER_KSPLIT in [1, 2, 4] default least where (GATHER_KSPLIT == 1 and (most(W, WIDTH) / (64 * 2) < 8 or ceil_div(ceil_div(most(W, N), 16), 4) * 6 * (K + SHARED) >= 2 * device.units)) or (GATHER_KSPLIT == 2 and (most(W, WIDTH) / (64 * 4) < 8 or ceil_div(ceil_div(most(W, N), 16), 4 / 2) * 6 * (K + SHARED) >= 2 * device.units)) or GATHER_KSPLIT == 4 for choice | summed,
+        GATHER_TPW in [1, 2] default 1 for choice | summed,
+        form GATHERED in [0, 1] default 1 for choice,
+        # On SM120/SM121 (`device.fp4_mma == 1`), stacked direct-operand-scale
+        # group-16 W4A16 weights (`nvfp4g16@mma16`, `nvfp4_e2m1_block16@mma16`)
+        # decode scales directly into half operands in registers with zero SMEM
+        # coefficient area and 2 CTAs/SM (`routed_w4a16_fits_2cta`), whereas
+        # `INT8 == 1` pays half-width `m16n8k16_s8` MMAs, per-16-group
+        # `fold_tile`, and activation/product quantize passes (~1.52x slower on
+        # GB10). Keep `INT8 == 1` admitted in the search space and keep SM86/89
+        # (`device.fp4_mma == 0`) defaults unchanged.
+        arithmetic INT8 in [0, 1] default greatest where INT8 == 0 or (dense_bytes(A) == 2 and each(W, form(W, INT8) == 1) and (device.fp4_mma == 0 or STACKED == 0 or any(W, form(W, GEMM_FOLD) == 1 or axis(W, COEFF) != 1 or axis(W, COEFF_BIAS) != 0 or axis(W, COEFF_GROUP) > 16 or row_bytes(W, codes, 64) > 32))) reference 0 for grouped,
+        arithmetic K64 in [0, 1] default greatest where K64 == 0 or (INT8 == 1 and ((STACKED == 1 and each(W, axis(W, COEFF_GROUP) >= 64)) or (STACKED == 0 and any(W, axis(W, COEFF_GROUP) >= 64 or form(W, INT8_LOCAL) == 1)))) reference 0 for grouped,
+        arithmetic OPERAND in [0, 1] default greatest where OPERAND == 0 or (OPERAND == 1 and NVFP4_DOWN_ACTIVE == 1) for grouped,
+        BM in [64, 128, 32] default greatest where (STACKED == 1 and (BM == 32 or BM == 64 or (BM == 128 and MXFP8_EXPAND == 1 and device.units > 64 and EXPAND_SHARED_128 <= device.shared_bytes_per_group))) or (STACKED == 0 and ((BM == 32 and ceil_div(WIDTH, 128) * 8 < device.units) or (BM == 64 and ceil_div(WIDTH, 128) * 8 >= device.units))) for grouped,
+        DOWN_BM in [64, 128, 32] default greatest where DOWN_BM == BM or (STACKED == 1 and BM == 64 and DOWN_BM == 128 and NVFP4_DOWN_ACTIVE == 1 and DOWN_SHARED_128 + 1024 <= HALF_SM_SHARED) for grouped,
+        arithmetic SPLIT in [1, 2, 4] default least where (STACKED == 1 and SPLIT == 1) or (STACKED == 0 and ((SPLIT == 1 and (WIDTH < 512 or ceil_div(N, 128) * 8 >= device.units)) or (SPLIT == 2 and (WIDTH < 2048 or ceil_div(N, 128) * 8 * 2 >= device.units)) or SPLIT == 4)) for grouped)
+    where each(W, WIDTH % 64 == 0)
+    where (STACKED == 1 or BM != 128) for grouped
+    where (DOWN_BM == BM or (STACKED == 1 and BM == 64 and DOWN_BM == 128 and DOWN_SHARED_128 + 1024 <= HALF_SM_SHARED)) for grouped
+    where (SPLIT == 1 or (STACKED == 0 and WIDTH >= SPLIT * 256)) for grouped
+    where EXPAND_SHARED <= device.shared_bytes_per_group for grouped
+    where DOWN_SHARED <= device.shared_bytes_per_group for grouped
+    where (OPERAND == 0 or INT8 == 0) for grouped
+    where (INT8 == 0 or (dense_bytes(A) == 2 and each(W, form(W, INT8) == 1))) for grouped
+    where (K64 == 0 or (INT8 == 1 and ((STACKED == 1 and each(W, axis(W, COEFF_GROUP) >= 64)) or (STACKED == 0 and any(W, axis(W, COEFF_GROUP) >= 64 or form(W, INT8_LOCAL) == 1))))) for grouped
+    scratch operands bytes (M * WIDTH * 2) when (SHARED == 1 or SHARED_ROW_FITS_ALWAYS == 0 or (GATHERED == 1 and M >= 2 and M <= VERIFY_ROWS and PER_ROW == 0)) and any(W, (operands(W) == 1 or operands(W) == 2) or operands(W) == 3) for choice
+    each W:
+        scratch operands bytes (M * K * WIDTH * 2) when STACKED == 1 and (M >= 2 and M <= VERIFY_ROWS or SHARED_ROW_FITS_ALWAYS == 0) and ((operands(W) == 1 or operands(W) == 2) or operands(W) == 3) for summed
+        scratch operands bytes (M * WIDTH * 2) when STACKED == 0 and (M >= 2 and M <= VERIFY_ROWS or SHARED_ROW_FITS_ALWAYS == 0) and ((operands(W) == 1 or operands(W) == 2) or operands(W) == 3) for summed
+    scratch staged bytes (M * WIDTH * (2 - INT8)) when (STACKED == 0 and OPERAND == 1) or INT8 == 1 or any(W, FIRST == 1 and ((operands(W) == 1 or operands(W) == 2) or operands(W) == 3)) for grouped
+    scratch groups bytes (M * WIDTH / 4) when INT8 == 1 for grouped
+    scratch product bytes (ceil_div(B, CD) * T * N * 2) when STACKED == 1 and INT8 == 0 for grouped
+    scratch product bytes (M * N * 2) when STACKED == 0 and (INT8 == 0 or SPLIT > 1) for grouped
+    scratch expand_partials bytes (SPLIT * 2 * M * N * 4) when STACKED == 0 and SPLIT > 1 for grouped
+    scratch product_codes bytes (ceil_div(B, CD) * T * N) when STACKED == 1 and INT8 == 1 for grouped
+    scratch product_codes bytes (M * N) when STACKED == 0 and INT8 == 1 for grouped
+    scratch product_groups bytes (ceil_div(B, CD) * T * N / 4) when STACKED == 1 and INT8 == 1 for grouped
+    scratch product_groups bytes (M * N / 4) when STACKED == 0 and INT8 == 1 for grouped
+    scratch tiles bytes (ceil_div(B, CD) * (8 + 8 * min(1, DOWN_BM - BM))) when STACKED == 1 for grouped
+    scratch row_amax bytes (ceil_div(B, CD) * T * 4) sync when STACKED == 1 and INT8 == 0 and OPERAND == 0 and NVFP4_DOWN == 1 for grouped
+    scratch quantize_arrivals bytes (ceil_div(B, CD) * ceil_div(T, BM) * 4) sync when STACKED == 1 and INT8 == 0 and OPERAND == 0 and NVFP4_DOWN == 1 for grouped
+    scratch stage_grid bytes (12) when STACKED == 1 for grouped
+    scratch expand_grid bytes (12) when STACKED == 1 for grouped
+    scratch quantize_grid bytes (12) when STACKED == 1 for grouped
+    scratch down_grid bytes (12) when STACKED == 1 for grouped
+    launch stage for choice when ((SHARED == 1 and (GATHERED == 0 or M < 2 or M > 8 or PER_ROW == 1 or CHOICE_NVFP4 == 0)) or (SHARED_ROW_FITS == 0 and (GATHERED == 0 or M < 2 or M > VERIFY_ROWS or PER_ROW == 1)) or (GATHERED == 1 and M >= 2 and M <= VERIFY_ROWS and PER_ROW == 0 and (M > 8 or CHOICE_NVFP4 == 0))) and any(W, (operands(W) == 1 or operands(W) == 2) or operands(W) == 3):
+        staging
+        threadgroups (M, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+    launch choice for choice when GATHERED == 0 or M < 2 or M > VERIFY_ROWS or PER_ROW == 1:
+        reads (TPW, KSPLIT)
+        threadgroups (DECODE_GROUPS, M * K + SHARED, 1)
+        threads_per_threadgroup (128, 1, 1)
+        shared_bytes (SHARED_ROW_FITS * most(W, WIDTH) * SHARED_ROW_PAIR_BYTES / 2)
+    launch gathered for choice when GATHERED == 1 and M >= 2 and M <= 4 and PER_ROW == 0:
+        reads (GATHER_KSPLIT, GATHER_TPW)
+        threadgroups (GATHER_GROUPS, M * K + SHARED, 1)
+        threads_per_threadgroup (128, 1, 1)
+        shared_bytes (CHOICE_NVFP4 * M * CHOICE_OP_BYTES)
+    launch gathered8 for choice when GATHERED == 1 and M >= 5 and M <= 8 and PER_ROW == 0:
+        reads (GATHER_KSPLIT, GATHER_TPW)
+        threadgroups (GATHER_GROUPS, M * K + SHARED, 1)
+        threads_per_threadgroup (128, 1, 1)
+        shared_bytes (CHOICE_NVFP4 * M * CHOICE_OP_BYTES)
+    launch gathered16 for choice when GATHERED == 1 and M > 8 and M <= VERIFY_ROWS and PER_ROW == 0:
+        reads (GATHER_KSPLIT, GATHER_TPW)
+        alike (gathered)
+        threadgroups (GATHER_GROUPS, M * K + SHARED, 1)
+        threads_per_threadgroup (128, 1, 1)
+    launch stage for summed when (M >= 2 and M <= VERIFY_ROWS and any(W, (operands(W) == 3) or ((operands(W) == 1 or operands(W) == 2) and (M > 8 or device.fp4_mma == 0 or 8 * ceil_div(WIDTH / 2 + WIDTH / 16 + 4, 16) * 16 > INBLOCK_SMEM_LIMIT)))) or (SHARED_ROW_FITS == 0 and (M == 1 or M > VERIFY_ROWS) and any(W, (operands(W) == 1 or operands(W) == 2) or operands(W) == 3)):
+        staging
+        threadgroups (M * (K + SHARED), 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+    launch summed for summed when M == 1 or M > VERIFY_ROWS:
+        reads (TPW, KSPLIT)
+        threadgroups (DECODE_GROUPS, M * (K + SHARED), 1)
+        threads_per_threadgroup (128, 1, 1)
+        shared_bytes (SHARED_ROW_FITS * most(W, WIDTH) * SHARED_ROW_PAIR_BYTES / 2)
+    launch gathered for summed when M > 1 and M <= 8:
+        reads (GATHER_KSPLIT, GATHER_TPW)
+        threadgroups (GATHER_GROUPS, M * K + SHARED, 1)
+        threads_per_threadgroup (128, 1, 1)
+        shared_bytes (SUMMED_INBLOCK_SHARED)
+    launch gathered16 for summed when M > 8 and M <= VERIFY_ROWS:
+        reads (GATHER_KSPLIT, GATHER_TPW)
+        alike (gathered)
+        threadgroups (GATHER_GROUPS, M * K + SHARED, 1)
+        threads_per_threadgroup (128, 1, 1)
+    launch grids for grouped when STACKED == 1:
+        reads (INT8, BM, DOWN_BM)
+        threadgroups (1, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+    launch stage for grouped when ((STACKED == 0 and OPERAND == 1) or INT8 == 1 or any(W, FIRST == 1 and ((operands(W) == 1 or operands(W) == 2) or operands(W) == 3))):
+        reads (INT8, K64, OPERAND)
+        staging
+        threadgroups (M, 1, 1)
+        grid (stage_grid)
+        threads_per_threadgroup (256, 1, 1)
+    launch expand for grouped when STACKED == 1:
+        reads (INT8, K64, OPERAND, BM)
+        threadgroups (ceil_div(ceil_div(N, 16), 8), ceil_div(T, BM), ceil_div(B, CD))
+        grid (expand_grid)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (EXPAND_SHARED)
+    launch expand for grouped when STACKED == 0:
+        reads (INT8, K64, OPERAND, BM, SPLIT)
+        threadgroups (ceil_div(ceil_div(N, 16), 8), ceil_div(M, BM), SPLIT)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (EXPAND_SHARED)
+    launch expand_finalize for grouped when STACKED == 0 and SPLIT > 1:
+        reads (INT8, OPERAND, SPLIT)
+        threadgroups (ceil_div(M * N, 256), 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+    launch quantize for grouped when STACKED == 1 and INT8 == 0 and NVFP4_DOWN_FUSED == 0 and any(W, FIRST == 0 and ((operands(W) == 1 or operands(W) == 2) or operands(W) == 3)):
+        reads (INT8, K64, OPERAND)
+        threadgroups (ceil_div(ceil_div(B, CD) * T, 1 + 7 * Q_WARP), 1, 1)
+        grid (quantize_grid)
+        threads_per_threadgroup (256, 1, 1)
+    launch quantize for grouped when STACKED == 0 and INT8 == 1 and SPLIT > 1:
+        reads (INT8, K64, OPERAND)
+        threadgroups (ceil_div(M, 1 + 7 * Q_WARP), 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+    launch down for grouped when STACKED == 1:
+        reads (INT8, K64, OPERAND, BM, DOWN_BM)
+        threadgroups (ceil_div(ceil_div(WIDTH, 16), 8), ceil_div(T, DOWN_BM), ceil_div(B, CD))
+        grid (down_grid)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (DOWN_SHARED)
+    launch grids1 for grouped when STACKED == 1 and CD >= 2:
+        reads (INT8, BM, DOWN_BM)
+        threadgroups (1, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+    launch expand1 for grouped when STACKED == 1 and CD >= 2:
+        reads (INT8, K64, OPERAND, BM)
+        alike (expand)
+        threadgroups (ceil_div(ceil_div(N, 16), 8), ceil_div(T, BM), ceil_div(B, CD))
+        grid (expand_grid)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (EXPAND_SHARED)
+    launch quantize1 for grouped when STACKED == 1 and CD >= 2 and INT8 == 0 and NVFP4_DOWN_FUSED == 0 and any(W, FIRST == 0 and ((operands(W) == 1 or operands(W) == 2) or operands(W) == 3)):
+        reads (INT8, K64, OPERAND)
+        alike (quantize)
+        threadgroups (ceil_div(ceil_div(B, CD) * T, 1 + 7 * Q_WARP), 1, 1)
+        grid (quantize_grid)
+        threads_per_threadgroup (256, 1, 1)
+    launch down1 for grouped when STACKED == 1 and CD >= 2:
+        reads (INT8, K64, OPERAND, BM, DOWN_BM)
+        alike (down)
+        threadgroups (ceil_div(ceil_div(WIDTH, 16), 8), ceil_div(T, DOWN_BM), ceil_div(B, CD))
+        grid (down_grid)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (DOWN_SHARED)
+    launch grids2 for grouped when STACKED == 1 and CD >= 3:
+        reads (INT8, BM, DOWN_BM)
+        threadgroups (1, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+    launch expand2 for grouped when STACKED == 1 and CD >= 3:
+        reads (INT8, K64, OPERAND, BM)
+        alike (expand)
+        threadgroups (ceil_div(ceil_div(N, 16), 8), ceil_div(T, BM), ceil_div(B, CD))
+        grid (expand_grid)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (EXPAND_SHARED)
+    launch quantize2 for grouped when STACKED == 1 and CD >= 3 and INT8 == 0 and NVFP4_DOWN_FUSED == 0 and any(W, FIRST == 0 and ((operands(W) == 1 or operands(W) == 2) or operands(W) == 3)):
+        reads (INT8, K64, OPERAND)
+        alike (quantize)
+        threadgroups (ceil_div(ceil_div(B, CD) * T, 1 + 7 * Q_WARP), 1, 1)
+        grid (quantize_grid)
+        threads_per_threadgroup (256, 1, 1)
+    launch down2 for grouped when STACKED == 1 and CD >= 3:
+        reads (INT8, K64, OPERAND, BM, DOWN_BM)
+        alike (down)
+        threadgroups (ceil_div(ceil_div(WIDTH, 16), 8), ceil_div(T, DOWN_BM), ceil_div(B, CD))
+        grid (down_grid)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (DOWN_SHARED)
+    launch grids3 for grouped when STACKED == 1 and CD >= 4:
+        reads (INT8, BM, DOWN_BM)
+        threadgroups (1, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+    launch expand3 for grouped when STACKED == 1 and CD >= 4:
+        reads (INT8, K64, OPERAND, BM)
+        alike (expand)
+        threadgroups (ceil_div(ceil_div(N, 16), 8), ceil_div(T, BM), ceil_div(B, CD))
+        grid (expand_grid)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (EXPAND_SHARED)
+    launch quantize3 for grouped when STACKED == 1 and CD >= 4 and INT8 == 0 and NVFP4_DOWN_FUSED == 0 and any(W, FIRST == 0 and ((operands(W) == 1 or operands(W) == 2) or operands(W) == 3)):
+        reads (INT8, K64, OPERAND)
+        alike (quantize)
+        threadgroups (ceil_div(ceil_div(B, CD) * T, 1 + 7 * Q_WARP), 1, 1)
+        grid (quantize_grid)
+        threads_per_threadgroup (256, 1, 1)
+    launch down3 for grouped when STACKED == 1 and CD >= 4:
+        reads (INT8, K64, OPERAND, BM, DOWN_BM)
+        alike (down)
+        threadgroups (ceil_div(ceil_div(WIDTH, 16), 8), ceil_div(T, DOWN_BM), ceil_div(B, CD))
+        grid (down_grid)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (DOWN_SHARED)
+    launch down for grouped when STACKED == 0:
+        reads (INT8, K64, OPERAND, BM)
+        threadgroups (ceil_div(ceil_div(WIDTH, 16), 8), ceil_div(M, BM), 1)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (COMBINE_DOWN_SHARED)
+
 # Vulkan. choice: the Metal GEMV with whole-subgroup lane groups, row y =
 # choice (m, k) (`<entry>_choice`), or gathered (GATHERED: a one-workgroup
 # launch tables each expert's choices, then each expert's first choice runs
@@ -988,6 +1243,16 @@ native routed_route for cuda from "cuda/routed_route.cu":
         threadgroups (M, 1, 1)
         threads_per_threadgroup (32, 1, 1)
 
+native routed_route for hip from "hip/routed_route.hip":
+    static (H, PT, NM, E, K, ES)
+    where H % 32 == 0 and E <= device.max_group_threads
+    project dense segmented (router, shared_router) rows rms publishes (result 0) ordered (router, shared_router)
+    scratch logits bytes (M * (E + 1) * 4)
+    scratch arrivals bytes (4) sync when M <= VERIFY_ROWS
+    launch routed_route_select when M > VERIFY_ROWS:
+        threadgroups (M, 1, 1)
+        threads_per_threadgroup (32, 1, 1)
+
 native routed_route for vulkan from "vulkan/routed_route.comp":
     static (H, PT, NM, E, K, ES)
     where H % 32 == 0 and E <= device.max_group_threads
@@ -1045,6 +1310,13 @@ native routed_route_shared for metal from "metal/routed_route_shared.metal":
     scratch arrivals bytes (4) sync
 
 native routed_route_shared for cuda from "cuda/routed_route_shared.cu":
+    static (H, PT, NM, E, K, S, ES)
+    where H % 64 == 0 and E <= device.max_group_threads
+    project dense segmented (router, shared_router, (shared_gate, shared_up)) rows rms publishes (result 0) ordered (router, shared_router)
+    scratch logits bytes (M * (E + 1) * 4)
+    scratch arrivals bytes (4) sync
+
+native routed_route_shared for hip from "hip/routed_route_shared.hip":
     static (H, PT, NM, E, K, S, ES)
     where H % 64 == 0 and E <= device.max_group_threads
     project dense segmented (router, shared_router, (shared_gate, shared_up)) rows rms publishes (result 0) ordered (router, shared_router)
@@ -1136,6 +1408,11 @@ native routed_expand for metal from "metal/routed_expand.metal":
 # one row runs the per-choice launch with `shared_row`. (Metal: the rows16
 # GEMV.)
 native routed_expand for cuda from "cuda/routed_expand.cu":
+    static (H, K, F, S, GS, US)
+    records (expert_gate, expert_up)
+    project routed choice (expert_gate, expert_up) shared (shared_gate, shared_up)
+
+native routed_expand for hip from "hip/routed_expand.hip":
     static (H, K, F, S, GS, US)
     records (expert_gate, expert_up)
     project routed choice (expert_gate, expert_up) shared (shared_gate, shared_up)
@@ -1264,6 +1541,13 @@ native routed_output for cuda from "cuda/routed_output.cu":
     scratch published bytes (M * (K + 1) * H * 2)
     scratch arrivals bytes (M * ceil_div(H, 16) * 4) sync
 
+native routed_output for hip from "hip/routed_output.hip":
+    static (H, SN, IN, K, F, S)
+    records (expert_down, tier_down)
+    project routed summed (expert_down) shared (shared_down)
+    scratch published bytes (M * (K + 1) * H * 2)
+    scratch arrivals bytes (M * ceil_div(H, 16) * 4) sync
+
 # Vulkan: project the expert choices and shared expert in parallel workgroups
 # into `projected`, the last workgroup of each channel tile to arrive
 # (`arrivals`) joining their A-rounded outputs in choice order
@@ -1372,6 +1656,19 @@ native routed_group for metal from "metal/routed_group.metal":
         shared_bytes (GROUP_CHOICES * 2 + E * (device.max_group_threads / E) * 4 + E * 4 + 128 + 16)
 
 native routed_group for cuda from "cuda/routed_group.cu":
+    static (E, K)
+    where E <= device.max_group_threads
+    scratch partials bytes (ceil_div(M * K, CUDA_GROUP_CHOICES) * E * 4) when M * K > CUDA_GROUP_CHOICES
+    launch routed_group_count when M * K > CUDA_GROUP_CHOICES:
+        threadgroups (ceil_div(M * K, CUDA_GROUP_CHOICES), 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (E * 4)
+    launch routed_group_place:
+        threadgroups (ceil_div(M * K, CUDA_GROUP_CHOICES), 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (max(E * 16, 2 * 1024 * 4 + 32 * 32 * 2) + E * 12 + 128)
+
+native routed_group for hip from "hip/routed_group.hip":
     static (E, K)
     where E <= device.max_group_threads
     scratch partials bytes (ceil_div(M * K, CUDA_GROUP_CHOICES) * E * 4) when M * K > CUDA_GROUP_CHOICES
@@ -1504,6 +1801,11 @@ native routed_experts for cuda from "cuda/routed_experts.cu":
     records (expert_gate, expert_up, expert_down, records_gate, records_up, records_down)
     project routed grouped (expert_gate, expert_up) down (expert_down)
 
+native routed_experts for hip from "hip/routed_experts.hip":
+    static (H, F, GS, US, LB, CD)
+    records (expert_gate, expert_up, expert_down, records_gate, records_up, records_down)
+    project routed grouped (expert_gate, expert_up) down (expert_down)
+
 # Vulkan: the Metal form on the projection library's GEMM (paired gate/up
 # tiles, then the down tiles; over NVFP4 weights the stage launch forms the
 # normalized rows' operands, the quantize launch the products' in place).
@@ -1609,6 +1911,10 @@ native routed_combine for metal from "metal/routed_combine.metal":
 # CUDA: the shared gate/up GEMM, then the shared down GEMM whose epilogue
 # unpermutes the grouped expert outputs (2 launches). (Metal: 3 launches.)
 native routed_combine for cuda from "cuda/routed_combine.cu":
+    static (H, SN, IN, K, S)
+    project routed grouped (shared_gate, shared_up) down (shared_down)
+
+native routed_combine for hip from "hip/routed_combine.hip":
     static (H, SN, IN, K, S)
     project routed grouped (shared_gate, shared_up) down (shared_down)
 
@@ -1740,6 +2046,16 @@ native routed_select for metal from "metal/routed_select.metal":
         threads_per_threadgroup (256, 1, 1)
 
 native routed_select for cuda from "cuda/routed_select.cu":
+    static (H, E, K, ES, MB)
+    where H % 32 == 0 and E <= device.max_group_threads and K <= E
+    project dense single (router) rows rms ordered (router)
+    scratch logits bytes (M * E * 4)
+    scratch arrivals bytes (4) sync when M <= VERIFY_ROWS
+    launch routed_select_select when M > VERIFY_ROWS:
+        threadgroups (ceil_div(M, 8), 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native routed_select for hip from "hip/routed_select.hip":
     static (H, E, K, ES, MB)
     where H % 32 == 0 and E <= device.max_group_threads and K <= E
     project dense single (router) rows rms ordered (router)
@@ -2190,8 +2506,18 @@ native routed_gate_up for cuda from "cuda/routed_gate_up.cu":
     records (expert_gate, expert_up, tier_gate, tier_up)
     project routed choice (expert_gate, expert_up)
 
+native routed_gate_up for hip from "hip/routed_gate_up.hip":
+    static (H, K, F, GS, US, LB)
+    records (expert_gate, expert_up, tier_gate, tier_up)
+    project routed choice (expert_gate, expert_up)
+
 # CUDA: `routed_gate_up`'s forms over the in/out `product` of the early and late passes.
 native routed_gate_up_part for cuda from "cuda/routed_gate_up_part.cu":
+    static (H, K, F, GS, US, LB)
+    records (expert_gate, expert_up, tier_gate, tier_up)
+    project routed choice (expert_gate, expert_up)
+
+native routed_gate_up_part for hip from "hip/routed_gate_up_part.hip":
     static (H, K, F, GS, US, LB)
     records (expert_gate, expert_up, tier_gate, tier_up)
     project routed choice (expert_gate, expert_up)
@@ -2229,7 +2555,17 @@ native routed_up for cuda from "cuda/routed_up.cu":
     records (expert_up, tier_up)
     project routed choice (expert_up)
 
+native routed_up for hip from "hip/routed_up.hip":
+    static (H, K, F, US)
+    records (expert_up, tier_up)
+    project routed choice (expert_up)
+
 native routed_up_part for cuda from "cuda/routed_up_part.cu":
+    static (H, K, F, US)
+    records (expert_up, tier_up)
+    project routed choice (expert_up)
+
+native routed_up_part for hip from "hip/routed_up_part.hip":
     static (H, K, F, US)
     records (expert_up, tier_up)
     project routed choice (expert_up)
@@ -2271,6 +2607,13 @@ native routed_down for metal from "metal/routed_down.metal":
 # `published`; the last block of a channel tile to arrive (`arrivals`)
 # combines them in slot order and adds the sum to `base`.
 native routed_down for cuda from "cuda/routed_down.cu":
+    static (H, K, F)
+    records (expert_down, tier_down)
+    project routed summed (expert_down)
+    scratch published bytes (M * K * H * 2)
+    scratch arrivals bytes (M * ceil_div(H, 16) * 4) sync
+
+native routed_down for hip from "hip/routed_down.hip":
     static (H, K, F)
     records (expert_down, tier_down)
     project routed summed (expert_down)
@@ -2357,6 +2700,54 @@ native routed_experts_up for cuda from "cuda/routed_experts_up.cu":
         grid (quantize_grid)
         threads_per_threadgroup (256, 1, 1)
 
+native routed_experts_up for hip from "hip/routed_experts_up.hip":
+    static (H, F, US, CD, RHT)
+    records (expert_up, expert_down, records_up, records_down)
+    project routed grouped (expert_up) down (expert_down)
+    scratch rht_product bytes (ceil_div(B, CD) * T * F * 2) when RHT == 1 and INT8 == 1
+    launch routed_experts_up_rht before quantize when RHT == 1:
+        reads (INT8, OPERAND)
+        threadgroups (F / 256, ceil_div(B, CD), T)
+        threads_per_threadgroup (32, 1, 1)
+    launch routed_experts_up_rht_quantize before down when RHT == 1 and INT8 == 1:
+        reads (INT8, K64, OPERAND)
+        threadgroups (ceil_div(ceil_div(B, CD) * T, 8), 1, 1)
+        grid (quantize_grid)
+        threads_per_threadgroup (256, 1, 1)
+    launch routed_experts_up_rht1 before quantize1 when RHT == 1 and CD >= 2:
+        reads (INT8, OPERAND)
+        alike (routed_experts_up_rht)
+        threadgroups (F / 256, ceil_div(B, CD), T)
+        threads_per_threadgroup (32, 1, 1)
+    launch routed_experts_up_rht_quantize1 before down1 when RHT == 1 and INT8 == 1 and CD >= 2:
+        reads (INT8, K64, OPERAND)
+        alike (routed_experts_up_rht_quantize)
+        threadgroups (ceil_div(ceil_div(B, CD) * T, 8), 1, 1)
+        grid (quantize_grid)
+        threads_per_threadgroup (256, 1, 1)
+    launch routed_experts_up_rht2 before quantize2 when RHT == 1 and CD >= 3:
+        reads (INT8, OPERAND)
+        alike (routed_experts_up_rht)
+        threadgroups (F / 256, ceil_div(B, CD), T)
+        threads_per_threadgroup (32, 1, 1)
+    launch routed_experts_up_rht_quantize2 before down2 when RHT == 1 and INT8 == 1 and CD >= 3:
+        reads (INT8, K64, OPERAND)
+        alike (routed_experts_up_rht_quantize)
+        threadgroups (ceil_div(ceil_div(B, CD) * T, 8), 1, 1)
+        grid (quantize_grid)
+        threads_per_threadgroup (256, 1, 1)
+    launch routed_experts_up_rht3 before quantize3 when RHT == 1 and CD >= 4:
+        reads (INT8, OPERAND)
+        alike (routed_experts_up_rht)
+        threadgroups (F / 256, ceil_div(B, CD), T)
+        threads_per_threadgroup (32, 1, 1)
+    launch routed_experts_up_rht_quantize3 before down3 when RHT == 1 and INT8 == 1 and CD >= 4:
+        reads (INT8, K64, OPERAND)
+        alike (routed_experts_up_rht_quantize)
+        threadgroups (ceil_div(ceil_div(B, CD) * T, 8), 1, 1)
+        grid (quantize_grid)
+        threads_per_threadgroup (256, 1, 1)
+
 native routed_experts_up for vulkan from "vulkan/routed_experts_up.comp":
     static (H, F, US, RHT)
     records (expert_up, expert_down, records_up, records_down)
@@ -2392,6 +2783,11 @@ native routed_scatter for metal from "metal/routed_scatter.metal":
         threads_per_threadgroup (256, 1, 1)
 
 native routed_scatter for cuda from "cuda/routed_scatter.cu":
+    launch routed_scatter:
+        threadgroups (ceil_div(H, 8192), M, 1)
+        threads_per_threadgroup (min(1024, ceil_div(H, 256) * 32), 1, 1)
+
+native routed_scatter for hip from "hip/routed_scatter.hip":
     launch routed_scatter:
         threadgroups (ceil_div(H, 8192), M, 1)
         threads_per_threadgroup (min(1024, ceil_div(H, 256) * 32), 1, 1)
@@ -3173,6 +3569,11 @@ native routed_expert_norm for cuda from "cuda/routed_expert_norm.cu":
         threadgroups (T, B, 1)
         threads_per_threadgroup (256, 1, 1)
 
+native routed_expert_norm for hip from "hip/routed_expert_norm.hip":
+    launch routed_expert_norm:
+        threadgroups (T, B, 1)
+        threads_per_threadgroup (256, 1, 1)
+
 native routed_expert_norm for vulkan from "vulkan/routed_expert_norm.comp":
     launch routed_expert_norm:
         threadgroups (T, B, 1)
@@ -3232,6 +3633,15 @@ native routed_down_norm_combine for metal from "metal/routed_down_norm_combine.m
         threads_per_threadgroup (256, 1, 1)
 
 native routed_down_norm_combine for cuda from "cuda/routed_down_norm_combine.cu":
+    scratch inv_rms bytes (M * K * 4)
+    launch routed_down_norm_combine_rms:
+        threadgroups (K, M, 1)
+        threads_per_threadgroup (256, 1, 1)
+    launch routed_down_norm_combine_sum:
+        threadgroups (ceil_div(H, 1024), M, 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native routed_down_norm_combine for hip from "hip/routed_down_norm_combine.hip":
     scratch inv_rms bytes (M * K * 4)
     launch routed_down_norm_combine_rms:
         threadgroups (K, M, 1)
@@ -3834,6 +4244,11 @@ native routed_own_routes for cuda from "cuda/routed_own_routes.cu":
         threadgroups (ceil_div(K, 256), min(M, 65535), 1)
         threads_per_threadgroup (256, 1, 1)
 
+native routed_own_routes for hip from "hip/routed_own_routes.hip":
+    launch routed_own_routes:
+        threadgroups (ceil_div(K, 256), min(M, 65535), 1)
+        threads_per_threadgroup (256, 1, 1)
+
 native routed_own_routes for vulkan from "vulkan/routed_own_routes.comp":
     launch routed_own_routes:
         threadgroups (min(ceil_div(M * K, 256), 65535), 1, 1)
@@ -3866,6 +4281,11 @@ native routed_own_sources for metal from "metal/routed_own_sources.metal":
         threads_per_threadgroup (256, 1, 1)
 
 native routed_own_sources for cuda from "cuda/routed_own_sources.cu":
+    launch routed_own_sources:
+        threadgroups (ceil_div(K, 256), min(M, 65535), 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native routed_own_sources for hip from "hip/routed_own_sources.hip":
     launch routed_own_sources:
         threadgroups (ceil_div(K, 256), min(M, 65535), 1)
         threads_per_threadgroup (256, 1, 1)
@@ -3940,6 +4360,11 @@ native block_fwht_256 for metal from "metal/block_fwht_256.metal":
         threads_per_threadgroup (32, 1, 1)
 
 native block_fwht_256 for cuda from "cuda/block_fwht_256.cu":
+    launch block_fwht_256:
+        threadgroups (W / 256, R, 1)
+        threads_per_threadgroup (32, 1, 1)
+
+native block_fwht_256 for hip from "hip/block_fwht_256.hip":
     launch block_fwht_256:
         threadgroups (W / 256, R, 1)
         threads_per_threadgroup (32, 1, 1)

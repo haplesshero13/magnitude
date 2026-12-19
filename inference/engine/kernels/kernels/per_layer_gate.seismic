@@ -51,6 +51,12 @@ native per_layer_gate for cuda from "cuda/per_layer_gate.cu":
     project dense single (gate_weight) rows staged
     restate arithmetic SPLIT in [1, 2] default 1
 
+native per_layer_gate for hip from "hip/per_layer_gate.hip":
+    static (D, L, P, GS)
+    where GS <= 1
+    project dense single (gate_weight) rows staged
+    restate arithmetic SPLIT in [1, 2] default 1
+
 native per_layer_gate for cpu from "cpu/per_layer_gate.rs":
     static (GS)
     where GS <= 1

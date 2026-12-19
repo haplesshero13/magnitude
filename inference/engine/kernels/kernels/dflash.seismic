@@ -25,6 +25,11 @@ native tap_rows for cuda from "cuda/tap_rows.cu":
         threadgroups (ceil_div(D, 1024), M, 1)
         threads_per_threadgroup (256, 1, 1)
 
+native tap_rows for hip from "hip/tap_rows.hip":
+    launch tap_rows:
+        threadgroups (ceil_div(D, 1024), M, 1)
+        threads_per_threadgroup (256, 1, 1)
+
 # Vulkan: four elements per thread on a (column, row) grid; the y grid is
 # capped at the 65535-group floor (Vulkan spec §5.3) and strides rows.
 native tap_rows for vulkan from "vulkan/tap_rows.comp":
@@ -61,6 +66,11 @@ native feature_rows for cuda from "cuda/feature_rows.cu":
         threadgroups (ceil_div(D, 1024), O, 1)
         threads_per_threadgroup (256, 1, 1)
 
+native feature_rows for hip from "hip/feature_rows.hip":
+    launch feature_rows:
+        threadgroups (ceil_div(D, 1024), O, 1)
+        threads_per_threadgroup (256, 1, 1)
+
 # Vulkan: four elements per thread on a (column, row) grid; the y grid is
 # capped at the 65535-group floor (Vulkan spec §5.3) and strides rows.
 native feature_rows for vulkan from "vulkan/feature_rows.comp":
@@ -93,6 +103,11 @@ native widen_rows for metal from "metal/widen_rows.metal":
         threads_per_threadgroup (256, 1, 1)
 
 native widen_rows for cuda from "cuda/widen_rows.cu":
+    launch widen_rows:
+        threadgroups (ceil_div(D, 1024), M, 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native widen_rows for hip from "hip/widen_rows.hip":
     launch widen_rows:
         threadgroups (ceil_div(D, 1024), M, 1)
         threads_per_threadgroup (256, 1, 1)
@@ -136,6 +151,11 @@ native draft_confidence for metal from "metal/draft_confidence.metal":
         threads_per_threadgroup (256, 1, 1)
 
 native draft_confidence for cuda from "cuda/draft_confidence.cu":
+    launch draft_confidence:
+        threadgroups (S, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native draft_confidence for hip from "hip/draft_confidence.hip":
     launch draft_confidence:
         threadgroups (S, 1, 1)
         threads_per_threadgroup (256, 1, 1)
@@ -184,6 +204,15 @@ native token_confidence for metal from "metal/token_confidence.metal":
         threads_per_threadgroup (32, 1, 1)
 
 native token_confidence for cuda from "cuda/token_confidence.cu":
+    scratch partials bytes (M * 64 * 8)
+    launch token_confidence_partition:
+        threadgroups (64, M, 1)
+        threads_per_threadgroup (256, 1, 1)
+    launch token_confidence_merge:
+        threadgroups (M, 1, 1)
+        threads_per_threadgroup (32, 1, 1)
+
+native token_confidence for hip from "hip/token_confidence.hip":
     scratch partials bytes (M * 64 * 8)
     launch token_confidence_partition:
         threadgroups (64, M, 1)
@@ -402,6 +431,11 @@ native draft_convolve_input for cuda from "cuda/draft_convolve_input.cu":
         threadgroups (ceil_div(G * C, 1024), min(M, device.max_grid_y), 1)
         threads_per_threadgroup (256, 1, 1)
 
+native draft_convolve_input for hip from "hip/draft_convolve_input.hip":
+    launch draft_convolve_input:
+        threadgroups (ceil_div(G * C, 1024), min(M, device.max_grid_y), 1)
+        threads_per_threadgroup (256, 1, 1)
+
 native draft_convolve_input for vulkan from "vulkan/draft_convolve_input.comp":
     launch draft_convolve_input:
         threadgroups (min(ceil_div(M * G * C, 256), device.max_grid_x), 1, 1)
@@ -419,6 +453,11 @@ native draft_convolve_residual for metal from "metal/draft_convolve_residual.met
         threads_per_threadgroup (256, 1, 1)
 
 native draft_convolve_residual for cuda from "cuda/draft_convolve_residual.cu":
+    launch draft_convolve_residual:
+        threadgroups (ceil_div(G * C, 1024), min(M, device.max_grid_y), 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native draft_convolve_residual for hip from "hip/draft_convolve_residual.hip":
     launch draft_convolve_residual:
         threadgroups (ceil_div(G * C, 1024), min(M, device.max_grid_y), 1)
         threads_per_threadgroup (256, 1, 1)
@@ -443,6 +482,11 @@ native draft_convolve_residual_norm for cuda from "cuda/draft_convolve_residual_
         threadgroups (M, 1, 1)
         threads_per_threadgroup (256, 1, 1)
 
+native draft_convolve_residual_norm for hip from "hip/draft_convolve_residual_norm.hip":
+    launch draft_convolve_residual_norm:
+        threadgroups (M, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+
 native draft_convolve_residual_norm for vulkan from "vulkan/draft_convolve_residual_norm.comp":
     launch draft_convolve_residual_norm:
         threadgroups (M, 1, 1)
@@ -461,6 +505,11 @@ native draft_gated_rows for metal from "metal/draft_gated_rows.metal":
         threads_per_threadgroup (256, 1, 1)
 
 native draft_gated_rows for cuda from "cuda/draft_gated_rows.cu":
+    launch draft_gated_rows:
+        threadgroups (ceil_div(F, 1024), min(M, device.max_grid_y), 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native draft_gated_rows for hip from "hip/draft_gated_rows.hip":
     launch draft_gated_rows:
         threadgroups (ceil_div(F, 1024), min(M, device.max_grid_y), 1)
         threads_per_threadgroup (256, 1, 1)
@@ -505,6 +554,19 @@ native draft_top_k for cuda from "cuda/draft_top_k.cu":
         threadgroups (M, 1, 1)
         threads_per_threadgroup (256, 1, 1)
 
+native draft_top_k for hip from "hip/draft_top_k.hip":
+    scratch partial_tokens bytes (M * ceil_div(V, 4096) * K * 4) when V > 8192
+    scratch partial_values bytes (M * ceil_div(V, 4096) * K * 4) when V > 8192
+    launch draft_top_k when V <= 8192:
+        threadgroups (M, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+    launch draft_top_k_parts when V > 8192:
+        threadgroups (M, ceil_div(V, 4096), 1)
+        threads_per_threadgroup (256, 1, 1)
+    launch draft_top_k_merge when V > 8192:
+        threadgroups (M, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+
 native draft_top_k for vulkan from "vulkan/draft_top_k.comp":
     launch draft_top_k:
         threadgroups (M, 1, 1)
@@ -527,6 +589,12 @@ native draft_path_step for metal from "metal/draft_path_step.metal":
         shared_bytes (max(1, min(R, 4096)) * 4)
 
 native draft_path_step for cuda from "cuda/draft_path_step.cu":
+    launch draft_path_step:
+        threadgroups (S, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (max(1, min(R, 4096)) * 4)
+
+native draft_path_step for hip from "hip/draft_path_step.hip":
     launch draft_path_step:
         threadgroups (S, 1, 1)
         threads_per_threadgroup (256, 1, 1)
@@ -557,6 +625,14 @@ native draft_select_chain for metal from "metal/draft_select_chain.metal":
         shared_bytes (max(1, R) * 4)
 
 native draft_select_chain for cuda from "cuda/draft_select_chain.cu":
+    static (R)
+    where R <= 4096
+    launch draft_select_chain:
+        threadgroups (S, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (max(1, R) * 4)
+
+native draft_select_chain for hip from "hip/draft_select_chain.hip":
     static (R)
     where R <= 4096
     launch draft_select_chain:
@@ -612,6 +688,11 @@ native rnn_markov_gate for metal from "metal/rnn_markov_gate.metal":
         threads_per_threadgroup (256, 1, 1)
 
 native rnn_markov_gate for cuda from "cuda/rnn_markov_gate.cu":
+    launch rnn_markov_gate:
+        threadgroups (ceil_div(S * R, 256), 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native rnn_markov_gate for hip from "hip/rnn_markov_gate.hip":
     launch rnn_markov_gate:
         threadgroups (ceil_div(S * R, 256), 1, 1)
         threads_per_threadgroup (256, 1, 1)

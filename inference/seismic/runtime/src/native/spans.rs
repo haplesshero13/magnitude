@@ -32,6 +32,7 @@ pub struct NativeSpans {
 /// The backend's stamps.
 pub(crate) enum Stamps {
     Cuda(seismic_cuda::direct::Stamps),
+    Hip(seismic_hip::direct::Stamps),
     #[cfg(not(target_os = "macos"))]
     Vulkan(seismic_vulkan::direct::Stamps),
 }
@@ -53,6 +54,7 @@ impl NativeSpans {
         }
         let stamps = match &device.kind {
             OpenedKind::Cuda(opened) => seismic_cuda::direct::Stamps::new(opened.service(), marks).map(Stamps::Cuda),
+            OpenedKind::Hip(opened) => seismic_hip::direct::Stamps::new(opened.service(), marks).map(Stamps::Hip),
             #[cfg(not(target_os = "macos"))]
             OpenedKind::Vulkan(opened) => seismic_vulkan::direct::Stamps::new(opened.service(), marks).map(Stamps::Vulkan),
             _ => unreachable!("`{}` times spans and has no stamps", backend.as_str()),
@@ -78,6 +80,7 @@ impl NativeSpans {
         assert!(from <= to && to < self.marks, "marks {from} to {to} of a run of {} marks", self.marks);
         match &*self.stamps {
             Stamps::Cuda(stamps) => stamps.seconds(from, to),
+            Stamps::Hip(stamps) => stamps.seconds(from, to),
             #[cfg(not(target_os = "macos"))]
             Stamps::Vulkan(stamps) => stamps.seconds(from, to),
         }

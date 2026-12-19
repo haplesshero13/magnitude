@@ -464,7 +464,9 @@ pub use seismic_compiler::blocks::Packing as DeviceBlockPacking;
 /// (matching Vulkan's `MINIMUM_ALIGNMENT` for CPU/GPU cache-line isolation).
 pub fn device_block_packing(backend: BackendName) -> Option<DeviceBlockPacking> {
     match backend {
-        BackendName::Cuda => Some(DeviceBlockPacking::new(DEVICE_BLOCK_CAP_BYTES, 2 << 20, 256)),
+        BackendName::Cuda | BackendName::Hip => {
+            Some(DeviceBlockPacking::new(DEVICE_BLOCK_CAP_BYTES, 2 << 20, 256))
+        }
         BackendName::Vulkan => Some(DeviceBlockPacking::new(DEVICE_BLOCK_CAP_BYTES, 1, 256)),
         BackendName::Metal | BackendName::Cpu => None,
     }
@@ -4473,7 +4475,7 @@ fn check_node(
         .zip(&bound.scratch)
         .map(|(bytes, buffer)| seismic_runtime::native::ScratchNeed::of(buffer, bytes))
         .collect();
-    let active_launches = if backend == BackendName::Cuda {
+    let active_launches = if matches!(backend, BackendName::Cuda | BackendName::Hip) {
         let masks = launch_masks_bound(caches, implementation_key, device, &bound, &dim_lookup)
             .map_err(|reason| {
                 NativeGraphMetadataError::Unsupported(format!(

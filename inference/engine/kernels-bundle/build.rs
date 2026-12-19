@@ -5,10 +5,11 @@ use std::path::{Path, PathBuf};
 /// Every entry is implemented on each of these backends, one asset per
 /// backend at `kernels/<backend>/<entry>.<extension>`, apart from
 /// `ENTRY_EXCEPTIONS`.
-const BACKENDS: [BackendName; 4] = [
+const BACKENDS: [BackendName; 5] = [
     BackendName::Cpu,
     BackendName::Metal,
     BackendName::Cuda,
+    BackendName::Hip,
     BackendName::Vulkan,
 ];
 
@@ -20,7 +21,7 @@ const BACKENDS: [BackendName; 4] = [
 const ENTRY_EXCEPTIONS: &[(&str, &[BackendName], &str)] = &[
     (
         "routed_route_shared",
-        &[BackendName::Metal, BackendName::Cuda, BackendName::Vulkan],
+        &[BackendName::Metal, BackendName::Cuda, BackendName::Hip, BackendName::Vulkan],
         "decode routing that also expands the shared expert, the decode form of the backends that stream decode; the other backends run `routed_route`, then `routed_expand`",
     ),
     (
@@ -50,37 +51,37 @@ const ENTRY_EXCEPTIONS: &[(&str, &[BackendName], &str)] = &[
     ),
     (
         "readout_top_rows",
-        &[BackendName::Metal, BackendName::Cuda],
+        &[BackendName::Metal, BackendName::Cuda, BackendName::Hip],
         "level one of the progressive head's certified selection (decode rows)",
     ),
     (
         "readout_refine_rows",
-        &[BackendName::Metal, BackendName::Cuda],
+        &[BackendName::Metal, BackendName::Cuda, BackendName::Hip],
         "level two of the progressive head's certified selection (decode rows)",
     ),
     (
         "readout_exact_rows",
-        &[BackendName::Metal, BackendName::Cuda],
+        &[BackendName::Metal, BackendName::Cuda, BackendName::Hip],
         "level three of the progressive head's certified selection (decode rows)",
     ),
     (
         "readout_planes_rows",
-        &[BackendName::Metal, BackendName::Cuda],
+        &[BackendName::Metal, BackendName::Cuda, BackendName::Hip],
         "the full exact readout over the progressive head's planes (decode rows)",
     ),
     (
         "routed_output_streamed",
-        &[BackendName::Cuda],
+        &[BackendName::Cuda, BackendName::Hip],
         "single-launch streamed fused decode output with inline CPU-site await in the last-arriving block",
     ),
     (
         "routed_stage_host",
-        &[BackendName::Cuda, BackendName::Vulkan],
+        &[BackendName::Cuda, BackendName::Hip, BackendName::Vulkan],
         "unified device-classified 3-tier decode staging and host/device gate publication",
     ),
     (
         "select_unit_segments",
-        &[BackendName::Cuda],
+        &[BackendName::Cuda, BackendName::Hip],
         "single-launch fused decode unit top-k, tail append, and visible-span segment emission for pooled-key attention",
     ),
 ];
@@ -107,8 +108,12 @@ const STREAMING_ENTRIES: &[&str] = &[
     "routed_seed_commit",
 ];
 
-const STREAMING_BACKENDS: &[BackendName] =
-    &[BackendName::Metal, BackendName::Cuda, BackendName::Vulkan];
+const STREAMING_BACKENDS: &[BackendName] = &[
+    BackendName::Metal,
+    BackendName::Cuda,
+    BackendName::Hip,
+    BackendName::Vulkan,
+];
 
 /// Every entry exception: `ENTRY_EXCEPTIONS`, then `STREAMING_ENTRIES`.
 fn entry_exceptions() -> impl Iterator<Item = (&'static str, &'static [BackendName], &'static str)>
@@ -131,7 +136,7 @@ fn entry_exceptions() -> impl Iterator<Item = (&'static str, &'static [BackendNa
 const TREE_EXCEPTIONS: &[(&str, &[BackendName], &str)] = &[
     (
         "lib/routed/resolve",
-        &[BackendName::Cuda],
+        &[BackendName::Cuda, BackendName::Hip],
         "the streamed routes' resolve over their bank ports is separate from CUDA's streaming shim so the other streaming entries bind none of them",
     ),
     (
@@ -141,22 +146,22 @@ const TREE_EXCEPTIONS: &[(&str, &[BackendName], &str)] = &[
     ),
     (
         "lib/attention/inputs",
-        &[BackendName::Cuda],
+        &[BackendName::Cuda, BackendName::Hip],
         "query and visibility ABI macros are separate from CUDA shared attention helpers so cache-publication entries bind only K/V state inputs",
     ),
     (
         "lib/projection/join",
-        &[BackendName::Metal, BackendName::Cuda, BackendName::Vulkan],
+        &[BackendName::Metal, BackendName::Cuda, BackendName::Hip, BackendName::Vulkan],
         "the residual and stream joins are separate from the projection header (Metal's compiles the full projection library; CUDA's requires an activation element; Vulkan's binds weight packets), so `stream_join` (which binds none of them) joins through the same code",
     ),
     (
         "lib/attention/decode_merge",
-        &[BackendName::Cuda],
+        &[BackendName::Cuda, BackendName::Hip],
         "decode output helpers are separate from CUDA's shared attention header so append-only entries do not require output bindings",
     ),
     (
         "lib/attention/prefill",
-        &[BackendName::Cuda, BackendName::Vulkan],
+        &[BackendName::Cuda, BackendName::Hip, BackendName::Vulkan],
         "prefill attention body (CUDA tensor-core flash, Vulkan tiled); Metal keeps its prefill in `attention.h`",
     ),
     (
@@ -181,37 +186,37 @@ const TREE_EXCEPTIONS: &[(&str, &[BackendName], &str)] = &[
     ),
     (
         "lib/projection/operator",
-        &[BackendName::Metal, BackendName::Cuda, BackendName::Vulkan],
+        &[BackendName::Metal, BackendName::Cuda, BackendName::Hip, BackendName::Vulkan],
         "the `dense` projection's form bodies (`dense.seismic`), which the GPU entries take; the CPU takes its `quantized` projection from `cpu/lib/projection`",
     ),
     (
         "lib/routed/decode",
-        &[BackendName::Cuda],
+        &[BackendName::Cuda, BackendName::Hip],
         "the routed decode GEMVs' block shape, shared by the routed entries and the per-row gathered `gather_choice` launches, apart from `routed.cuh` so a dense entry binds none of its routed state; Metal and Vulkan size their decode blocks in the routed bodies themselves",
     ),
     (
         "lib/projection/planes",
-        &[BackendName::Cuda],
+        &[BackendName::Cuda, BackendName::Hip],
         "the `dense` projection's `planes` form (`dense.seismic`), the progressive readout's plane-set GEMV, which only CUDA serves as its own form; Metal projects a plane set through its GEMVs' packets (`gemv.h`)",
     ),
     (
         "lib/core/arrive",
-        &[BackendName::Metal, BackendName::Cuda, BackendName::Cpu],
+        &[BackendName::Metal, BackendName::Cuda, BackendName::Hip, BackendName::Cpu],
         "last-work-item arrival over `sync` scratch, for the natives that declare sync scratch",
     ),
     (
         "lib/core/gumbel",
-        &[BackendName::Metal, BackendName::Cuda],
+        &[BackendName::Metal, BackendName::Cuda, BackendName::Hip],
         "the sampler's Gumbel noise, shared by `sample_rows` and the certified selection's bounds",
     ),
     (
         "lib/indexer/indexer",
-        &[BackendName::Metal, BackendName::Cuda, BackendName::Vulkan],
+        &[BackendName::Metal, BackendName::Cuda, BackendName::Hip, BackendName::Vulkan],
         "the general indexer's span walk (`span_length`, `span_row`, Metal's `simd_span_row`; head norm, rotation and scans live in `head`, `rotary` and `reduce`), shared by `indexer_keys`, `indexer_score`, `rows_topk`, `candidate_rows` and `pool_rows`; the CPU's are `lib/core/spans`",
     ),
     (
         "lib/readout/progressive",
-        &[BackendName::Metal, BackendName::Cuda],
+        &[BackendName::Metal, BackendName::Cuda, BackendName::Hip],
         "the progressive head's plane decoding and certified levels",
     ),
     (
@@ -236,17 +241,17 @@ const TREE_EXCEPTIONS: &[(&str, &[BackendName], &str)] = &[
     ),
     (
         "lib/core/head",
-        &[BackendName::Metal, BackendName::Cuda, BackendName::Vulkan],
+        &[BackendName::Metal, BackendName::Cuda, BackendName::Hip, BackendName::Vulkan],
         "a lane-held head row's RMS norm (Metal's simdgroup, CUDA's warp, Vulkan's logical subgroup), shared by attention, pooled rows and the indexers; the CPU's natives norm a row in their own work item",
     ),
     (
         "lib/core/order",
-        &[BackendName::Metal, BackendName::Cuda, BackendName::Vulkan],
+        &[BackendName::Metal, BackendName::Cuda, BackendName::Hip, BackendName::Vulkan],
         "the F32 order key (`ordered_key`) shared by the sampling shape, `rows_topk` and the progressive readout's values; the CPU's is `functions::ordered_key`, beside the functions it shares",
     ),
     (
         "lib/core/streams",
-        &[BackendName::Metal, BackendName::Cuda, BackendName::Vulkan],
+        &[BackendName::Metal, BackendName::Cuda, BackendName::Hip, BackendName::Vulkan],
         "the hyper-connection stream collapse shared by `stream_collapse` and `stream_mix_sinkhorn`; the CPU's is `functions::collapse`",
     ),
     (
@@ -261,7 +266,7 @@ const TREE_EXCEPTIONS: &[(&str, &[BackendName], &str)] = &[
     ),
     (
         "lib/core/rotary",
-        &[BackendName::Metal, BackendName::Cuda, BackendName::Vulkan],
+        &[BackendName::Metal, BackendName::Cuda, BackendName::Hip, BackendName::Vulkan],
         "rotary layouts and the lane rotation shared by attention, vision, the pooled rows and the indexers; the CPU rotates in `attention.rs`",
     ),
     (
@@ -276,7 +281,7 @@ const TREE_EXCEPTIONS: &[(&str, &[BackendName], &str)] = &[
     ),
     (
         "lib/recurrent/chunk",
-        &[BackendName::Metal, BackendName::Cuda, BackendName::Vulkan],
+        &[BackendName::Metal, BackendName::Cuda, BackendName::Hip, BackendName::Vulkan],
         "the chunked delta-rule entries' common code, shared by `gated_delta_chunk` and `kimi_delta_chunk` (CUDA and Metal: the piece geometry and helpers beside each rule's WY form; Vulkan: both entries' launches); the CPU's chunk entries run the row-sequential advance of `lib/recurrent/recurrent`",
     ),
     (
@@ -301,12 +306,12 @@ const TREE_EXCEPTIONS: &[(&str, &[BackendName], &str)] = &[
     ),
     (
         "lib/core/message_gate",
-        &[BackendName::Cuda],
+        &[BackendName::Cuda, BackendName::Hip],
         "the CUDA Tensor-Core `m16n8k16` low-rank gate projection and stable tanh blend shared by `message_gate_mix.cu` and `message_gate_mix_norm.cu`; Metal, Vulkan, and CPU keep their scalar K-projection fallback inline in those entries",
     ),
     (
         "lib/core/block_attn_res",
-        &[BackendName::Cuda],
+        &[BackendName::Cuda, BackendName::Hip],
         "shared CUDA multi-query softmax coefficient reduction, dynamic SMEM layout, and source-row scoring/mixing helpers for `block_attn_res_mix.cu` and `block_attn_res_mix_norm.cu`; Metal, Vulkan, and CPU keep theirs inline in those entries",
     ),
 ];
@@ -420,6 +425,7 @@ const fn entry_extension(backend: BackendName) -> &'static str {
         BackendName::Cpu => "rs",
         BackendName::Metal => "metal",
         BackendName::Cuda => "cu",
+        BackendName::Hip => "hip",
         BackendName::Vulkan => "comp",
     }
 }
@@ -429,6 +435,7 @@ const fn library_extension(backend: BackendName) -> &'static str {
         BackendName::Cpu => "rs",
         BackendName::Metal => "h",
         BackendName::Cuda => "cuh",
+        BackendName::Hip => "cuh",
         BackendName::Vulkan => "glsl",
     }
 }

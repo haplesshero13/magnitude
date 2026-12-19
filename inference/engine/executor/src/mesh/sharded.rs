@@ -24673,7 +24673,7 @@ impl ShardedMeshExecutor {
             let tier_copy_dma = w.bank.tier_copy_dma();
             let grouped_layer_idx = w.chain_layer.layer_index;
             let group_first_seq = w.step_seqs[0];
-            let early = w.device.backend() == seismic::BackendName::Cuda
+            let early = matches!(w.device.backend(), seismic::BackendName::Cuda | seismic::BackendName::Hip)
                 && w.device.has_side_queue();
             let sets: Vec<std::ops::Range<usize>> =
                 crate::programs::native_target_graph::Passes::with_launches(pass_places)
@@ -27330,7 +27330,7 @@ fn run_grouped_rank_windows_and_combine(work: &mut GroupedRankWork<'_>) -> Resul
                 .slot
                 .attach(bindings, fill_outputs)
                 .map_err(|e| format!("attach grouped ffn fill {layer_idx}: {e}"))?;
-            if device.backend() == seismic::BackendName::Cuda && device.has_side_queue() {
+            if matches!(device.backend(), seismic::BackendName::Cuda | seismic::BackendName::Hip) && device.has_side_queue() {
                 // Flush any pending Compute work (e.g. untracked `Pass(window - 1)`)
                 // BEFORE submitting side-queue `Fill(window)` (`mcq3jv`, matching `StepSubmitter::fill`).
                 if let Some(prev_seq) = work.pending.take() {

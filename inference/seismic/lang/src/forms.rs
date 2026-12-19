@@ -90,14 +90,14 @@ pub fn constants(backend: BackendName) -> &'static [(&'static str, u64)] {
             ("MAX_UNITS", crate::cpu::CPU_MAX_UNITS),
         ],
         BackendName::Vulkan => &[("FLOOR_SHARED_BYTES", crate::device::VULKAN_FLOOR_SHARED_BYTES)],
-        BackendName::Cuda | BackendName::Metal => &[],
+        BackendName::Cuda | BackendName::Hip | BackendName::Metal => &[],
     }
 }
 
 /// The names of `backend`'s forms, in emission order.
 pub const fn names(backend: BackendName) -> &'static [&'static str] {
     match backend {
-        BackendName::Cuda => &CUDA_FORMS,
+        BackendName::Cuda | BackendName::Hip => &CUDA_FORMS,
         BackendName::Metal => &METAL_FORMS,
         BackendName::Cpu => &CPU_FORMS,
         BackendName::Vulkan => &VULKAN_FORMS,
@@ -112,11 +112,13 @@ pub const fn names(backend: BackendName) -> &'static [&'static str] {
 fn values(backend: BackendName, id: RepresentationId) -> Option<&'static [u32]> {
     type Table = std::sync::OnceLock<Vec<Option<Vec<u32>>>>;
     static CUDA: Table = Table::new();
+    static HIP: Table = Table::new();
     static METAL: Table = Table::new();
     static CPU: Table = Table::new();
     static VULKAN: Table = Table::new();
     let table = match backend {
         BackendName::Cuda => &CUDA,
+        BackendName::Hip => &HIP,
         BackendName::Metal => &METAL,
         BackendName::Cpu => &CPU,
         BackendName::Vulkan => &VULKAN,
@@ -147,7 +149,7 @@ fn admitted(backend: BackendName, id: RepresentationId) -> Option<Vec<u32>> {
         return None;
     };
     Some(match backend {
-        BackendName::Cuda => cuda_forms(rows, &weight, info.operands).to_vec(),
+        BackendName::Cuda | BackendName::Hip => cuda_forms(rows, &weight, info.operands).to_vec(),
         BackendName::Metal => metal_forms(&weight, info.operands).to_vec(),
         BackendName::Cpu | BackendName::Vulkan => Vec::new(),
     })
@@ -858,7 +860,7 @@ mod tests {
                 return None;
             };
             Some(match backend {
-                BackendName::Cuda => cuda_forms(rows, &weight, info.operands).to_vec(),
+                BackendName::Cuda | BackendName::Hip => cuda_forms(rows, &weight, info.operands).to_vec(),
                 BackendName::Metal => metal_forms(&weight, info.operands).to_vec(),
                 BackendName::Cpu | BackendName::Vulkan => Vec::new(),
             })

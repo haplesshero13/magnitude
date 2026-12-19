@@ -27,6 +27,7 @@ fn backend_variant(backend: BackendName) -> &'static str {
         BackendName::Cpu => "Cpu",
         BackendName::Metal => "Metal",
         BackendName::Cuda => "Cuda",
+        BackendName::Hip => "Hip",
         BackendName::Vulkan => "Vulkan",
     }
 }
@@ -36,6 +37,7 @@ fn backend_slug(backend: BackendName) -> &'static str {
         BackendName::Cpu => "cpu",
         BackendName::Metal => "metal",
         BackendName::Cuda => "cuda",
+        BackendName::Hip => "hip",
         BackendName::Vulkan => "vulkan",
     }
 }
@@ -2218,7 +2220,7 @@ fn render_contract_node_shape_helper(
         monotonic_sizing_dims_lit.push(']');
 
         let mut launch_when_dims: BTreeSet<&str> = BTreeSet::new();
-        if backend == BackendName::Cuda {
+        if matches!(backend, BackendName::Cuda | BackendName::Hip) {
             for launch in &native.launches {
                 if let Some(when) = &launch.when {
                     collect_native_cond_dims(when, &mut launch_when_dims);
@@ -3925,7 +3927,7 @@ fn render_contract_launch_configs(
     out.push_str("      match backend {\n");
     for &(backend, native) in natives {
         let variant = backend_variant(backend);
-        if backend == BackendName::Cuda || native.repeat.is_some() {
+        if matches!(backend, BackendName::Cuda | BackendName::Hip) || native.repeat.is_some() {
             let slug = backend_slug(backend);
             out.push_str(&backend_cfg(backend, "        ", cfg_gate));
             let _ = writeln!(
@@ -3954,7 +3956,7 @@ fn render_contract_launch_configs_helpers(
     cfg_gate: bool,
 ) {
     for &(backend, native) in natives {
-        if backend != BackendName::Cuda && native.repeat.is_none() {
+        if !matches!(backend, BackendName::Cuda | BackendName::Hip) && native.repeat.is_none() {
             continue;
         }
         let slug = backend_slug(backend);
@@ -4136,7 +4138,7 @@ fn render_contract_launch_mask(
     out.push_str("      match backend {\n");
     for &(backend, native) in natives {
         let variant = backend_variant(backend);
-        if backend == BackendName::Cuda || native.repeat.is_some() {
+        if matches!(backend, BackendName::Cuda | BackendName::Hip) || native.repeat.is_some() {
             let slug = backend_slug(backend);
             out.push_str(&backend_cfg(backend, "        ", cfg_gate));
             let _ = writeln!(
@@ -4162,14 +4164,15 @@ fn render_contract_launch_mask_helpers(
     cfg_gate: bool,
 ) {
     for &(backend, native) in natives {
-        if backend != BackendName::Cuda && native.repeat.is_none() {
+        if !matches!(backend, BackendName::Cuda | BackendName::Hip) && native.repeat.is_none() {
             continue;
         }
-        if backend == BackendName::Cuda {
+        if matches!(backend, BackendName::Cuda | BackendName::Hip) {
             assert!(
                 native.launches.len() <= 64,
-                "entry `{}` CUDA implementation declares {} launches (at most 64 supported)",
+                "entry `{}` {} implementation declares {} launches (at most 64 supported)",
                 entry.name,
+                backend.as_str(),
                 native.launches.len()
             );
         }
@@ -4193,7 +4196,7 @@ fn render_contract_launch_mask_helpers(
         for (i, &k) in outer_indices.iter().enumerate() {
             let _ = writeln!(out, "      let __p_{k}: u64 = params[{i}usize];");
         }
-        if backend == BackendName::Cuda {
+        if matches!(backend, BackendName::Cuda | BackendName::Hip) {
             let mut static_mask = 0u64;
             for (launch_idx, launch) in native.launches.iter().enumerate() {
                 if launch.when.is_none() {

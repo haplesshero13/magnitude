@@ -251,6 +251,12 @@ native ngram_rows for cuda from "cuda/ngram_rows.cu":
         threadgroups (ceil_div(M + B, 64), 1, 1)
         threads_per_threadgroup (64, 1, 1)
 
+native ngram_rows for hip from "hip/ngram_rows.hip":
+    static (C, P, NM)
+    launch ngram_rows:
+        threadgroups (ceil_div(M + B, 64), 1, 1)
+        threads_per_threadgroup (64, 1, 1)
+
 native ngram_rows for vulkan from "vulkan/ngram_rows.comp":
     static (C, P, NM)
     launch ngram_rows:
@@ -272,6 +278,12 @@ native ngram_gate for metal from "metal/ngram_gate.metal":
 
 # CUDA: the Metal items, the y grid visiting the rows with a stride.
 native ngram_gate for cuda from "cuda/ngram_gate.cu":
+    static (H, S, PR, NM)
+    launch ngram_gate:
+        threadgroups (S, min(M, device.max_grid_y), 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native ngram_gate for hip from "hip/ngram_gate.hip":
     static (H, S, PR, NM)
     launch ngram_gate:
         threadgroups (S, min(M, device.max_grid_y), 1)
@@ -310,6 +322,12 @@ native ngram_inject for cuda from "cuda/ngram_inject.cu":
         threadgroups (ceil_div(ceil_div(H, 4), 128), min(M + B, device.max_grid_y), S)
         threads_per_threadgroup (128, 1, 1)
 
+native ngram_inject for hip from "hip/ngram_inject.hip":
+    static (H, S, K)
+    launch ngram_inject:
+        threadgroups (ceil_div(ceil_div(H, 4), 128), min(M + B, device.max_grid_y), S)
+        threads_per_threadgroup (128, 1, 1)
+
 # Vulkan: CUDA's items.
 native ngram_inject for vulkan from "vulkan/ngram_inject.comp":
     static (H, S, K)
@@ -336,6 +354,12 @@ native ngram_add for metal from "metal/ngram_add.metal":
 # CUDA: the Metal threads, visiting the rows by a grid-stride loop over y
 # because CUDA caps the y grid at 65535 groups.
 native ngram_add for cuda from "cuda/ngram_add.cu":
+    static (H, S)
+    launch ngram_add:
+        threadgroups (ceil_div(ceil_div(H, 4), 128), min(M, device.max_grid_y), 1)
+        threads_per_threadgroup (128, 1, 1)
+
+native ngram_add for hip from "hip/ngram_add.hip":
     static (H, S)
     launch ngram_add:
         threadgroups (ceil_div(ceil_div(H, 4), 128), min(M, device.max_grid_y), 1)

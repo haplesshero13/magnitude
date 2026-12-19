@@ -153,6 +153,14 @@ native indexer_keys for cuda from "cuda/indexer_keys.cu":
         threads_per_threadgroup (256, 1, 1)
         shared_bytes (8 * (2 * P + S) * 4)
 
+native indexer_keys for hip from "hip/indexer_keys.hip":
+    static (P, S, RA, RT)
+    where RA <= 1 and RT <= 1 and (2 * P + S) % 32 == 0
+    launch indexer_keys:
+        threadgroups (ceil_div(M, 8), 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (8 * (2 * P + S) * 4)
+
 # Vulkan: CUDA's form, a logical subgroup per row (8 a workgroup), each
 # rotating by shuffles across its lanes as Metal does (`rotary_lane_rotate`).
 native indexer_keys for vulkan from "vulkan/indexer_keys.comp":
@@ -194,6 +202,18 @@ native indexer_score for metal from "metal/indexer_score.metal":
 # exceed `device.shared_bytes_per_group` tile H in power-of-two chunks fitting
 # `device.shared_bytes_per_group`.
 native indexer_score for cuda from "cuda/indexer_score.cu":
+    static (H, P, S, NQ, HW, RA, RT)
+    where RA <= 1 and RT <= 1 and NQ <= 1 and H <= 64 and (9 * (2 * P + S) + 4) * 4 <= device.shared_bytes_per_group and (2 * P + S) % 32 == 0
+    launch indexer_score when M == 1 or M > VERIFY_ROWS:
+        threadgroups (ceil_div(N, 256), M, 1)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (min((H * (2 * P + S + 4) + 16 * (2 * P + S)) * 4, device.shared_bytes_per_group))
+    launch indexer_score_rows when M >= 2 and M <= VERIFY_ROWS:
+        threadgroups (ceil_div(N, 32), M, 1)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (min((H * (2 * P + S + 4) + 32 * (2 * P + S)) * 4, device.shared_bytes_per_group))
+
+native indexer_score for hip from "hip/indexer_score.hip":
     static (H, P, S, NQ, HW, RA, RT)
     where RA <= 1 and RT <= 1 and NQ <= 1 and H <= 64 and (9 * (2 * P + S) + 4) * 4 <= device.shared_bytes_per_group and (2 * P + S) % 32 == 0
     launch indexer_score when M == 1 or M > VERIFY_ROWS:
@@ -252,6 +272,13 @@ native rows_topk for metal from "metal/rows_topk.metal":
 # step (V4.1's K 512 of 8192 at 256 threads walking one ordinal at a time:
 # 64.4 us on an RTX 3090).
 native rows_topk for cuda from "cuda/rows_topk.cu":
+    scratch spans bytes (M * (R + 1) * 4)
+    launch rows_topk:
+        threadgroups (M, 1, 1)
+        threads_per_threadgroup (1024, 1, 1)
+        shared_bytes ((256 + 32 + 4) * 4)
+
+native rows_topk for hip from "hip/rows_topk.hip":
     scratch spans bytes (M * (R + 1) * 4)
     launch rows_topk:
         threadgroups (M, 1, 1)
@@ -338,6 +365,11 @@ native unit_reads for metal from "metal/unit_reads.metal":
 
 # CUDA: as Metal.
 native unit_reads for cuda from "cuda/unit_reads.cu":
+    launch unit_reads:
+        threadgroups (M, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native unit_reads for hip from "hip/unit_reads.hip":
     launch unit_reads:
         threadgroups (M, 1, 1)
         threads_per_threadgroup (256, 1, 1)
@@ -474,6 +506,11 @@ native candidate_blocks for cuda from "cuda/candidate_blocks.cu":
         threadgroups (ceil_div(NB, 8), M, 1)
         threads_per_threadgroup (256, 1, 1)
 
+native candidate_blocks for hip from "hip/candidate_blocks.hip":
+    launch candidate_blocks:
+        threadgroups (ceil_div(NB, 8), M, 1)
+        threads_per_threadgroup (256, 1, 1)
+
 # Vulkan: a workgroup per (256 blocks, row), an invocation per block.
 native candidate_blocks for vulkan from "vulkan/candidate_blocks.comp":
     launch candidate_blocks:
@@ -497,6 +534,12 @@ native candidate_rows for metal from "metal/candidate_rows.metal":
 
 # CUDA: as Metal, a block of 256 threads per row.
 native candidate_rows for cuda from "cuda/candidate_rows.cu":
+    scratch offsets bytes (M * (R + 1) * 4)
+    launch candidate_rows:
+        threadgroups (M, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native candidate_rows for hip from "hip/candidate_rows.hip":
     scratch offsets bytes (M * (R + 1) * 4)
     launch candidate_rows:
         threadgroups (M, 1, 1)
@@ -569,6 +612,12 @@ fn select_unit_segments[M, N, R, K, BU](scores: &tensor[M, N] f32, complete: &te
 # and up to 4096 picked unit ordinals plus 65 visible span offsets in shared
 # memory, falling back to `picks` scratch only when K + 1 > 4096.
 native select_unit_segments for cuda from "cuda/select_unit_segments.cu":
+    scratch picks bytes (M * (K + 1) * 4)
+    launch select_unit_segments:
+        threadgroups (M, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native select_unit_segments for hip from "hip/select_unit_segments.hip":
     scratch picks bytes (M * (K + 1) * 4)
     launch select_unit_segments:
         threadgroups (M, 1, 1)

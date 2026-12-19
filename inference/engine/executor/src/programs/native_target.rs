@@ -621,7 +621,7 @@ impl<'p> StepSubmitter<'p> {
         register: impl FnOnce(&NativeGraphOutputs),
     ) -> Result<(), SubmitError> {
         self.flush()?;
-        if self.device.backend() != seismic::BackendName::Cuda {
+        if !matches!(self.device.backend(), seismic::BackendName::Cuda | seismic::BackendName::Hip) {
             return self.queue(ready, register).map(drop);
         }
         let mut sequence = self.device.native_sequence(NativeQueue::Fill);

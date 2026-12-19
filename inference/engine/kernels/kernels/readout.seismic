@@ -35,6 +35,12 @@ native readout_features_rows for cuda from "cuda/readout_features_rows.cu":
         threadgroups (O, 1, 1)
         threads_per_threadgroup (256, 1, 1)
 
+native readout_features_rows for hip from "hip/readout_features_rows.hip":
+    static (D, PT, NM)
+    launch readout_features_rows:
+        threadgroups (O, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+
 native readout_features_rows for vulkan from "vulkan/readout_features_rows.comp":
     static (D, PT, NM)
     launch readout_features_rows:
@@ -95,6 +101,12 @@ native readout_head_rows for metal from "metal/readout_head_rows.metal":
 # the norm prologue: at O = 1 the GEMV block forms its normalized row in
 # shared memory, else `stage` forms the rows.
 native readout_head_rows for cuda from "cuda/readout_head_rows.cu":
+    static (V, D, PT, NM, WS)
+    where WS <= 1
+    project dense single (weight) rows rms
+    restate arithmetic SPLIT in [1, 2] default 1
+
+native readout_head_rows for hip from "hip/readout_head_rows.hip":
     static (V, D, PT, NM, WS)
     where WS <= 1
     project dense single (weight) rows rms
@@ -170,6 +182,18 @@ native readout_selected_rows for metal from "metal/readout_selected_rows.metal":
 # feature rows (mma16 lane chunks) and sums the products in a fixed thread
 # order. (Metal: the K1 projection.)
 native readout_selected_rows for cuda from "cuda/readout_selected_rows.cu":
+    static (V, D, PT, NM)
+    where D % 64 == 0
+    scratch features bytes (O * D * 2)
+    launch readout_selected_rows_stage:
+        staging
+        threadgroups (O, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+    launch readout_selected_rows_logits:
+        threadgroups (Sv, 1, 1)
+        threads_per_threadgroup (128, 1, 1)
+
+native readout_selected_rows for hip from "hip/readout_selected_rows.hip":
     static (V, D, PT, NM)
     where D % 64 == 0
     scratch features bytes (O * D * 2)
@@ -515,7 +539,23 @@ native readout_top_rows for cuda from "cuda/readout_top_rows.cu":
     scratch groups bytes (O * D / 8)
     scratch bounds bytes (4 * (VERIFY_ROWS + 1)) sync
 
+native readout_top_rows for hip from "hip/readout_top_rows.hip":
+    static (V, D, PT, NM, P)
+    project dense single (planes (top, bit3, rest, scales) over (V, D)) rows rms
+    restate planes ROWS in [1, 2, 4] default 1
+    scratch groups bytes (O * D / 8)
+    scratch bounds bytes (4 * (VERIFY_ROWS + 1)) sync
+
 native readout_refine_rows for cuda from "cuda/readout_refine_rows.cu":
+    static (V, D, P)
+    scratch bounds bytes (4 * (VERIFY_ROWS + 1)) sync
+    launch readout_refine_rows_gather when O <= VERIFY_ROWS:
+        params (WARPS in [8, 4, 2] default 8)
+        threadgroups (ceil_div(V, WARPS * 32), 1, 1)
+        threads_per_threadgroup (WARPS * 32, 1, 1)
+        shared_bytes (min(O * D * 2, device.shared_bytes_per_group / 2))
+
+native readout_refine_rows for hip from "hip/readout_refine_rows.hip":
     static (V, D, P)
     scratch bounds bytes (4 * (VERIFY_ROWS + 1)) sync
     launch readout_refine_rows_gather when O <= VERIFY_ROWS:
@@ -532,8 +572,20 @@ native readout_exact_rows for cuda from "cuda/readout_exact_rows.cu":
         threads_per_threadgroup (WARPS * 32, 1, 1)
         shared_bytes (min(O * D * 2, device.shared_bytes_per_group / 2))
 
+native readout_exact_rows for hip from "hip/readout_exact_rows.hip":
+    static (V, D, P)
+    launch readout_exact_rows_gather when O <= VERIFY_ROWS:
+        params (WARPS in [8, 4, 2] default 8)
+        threadgroups (ceil_div(V, WARPS * 32), 1, 1)
+        threads_per_threadgroup (WARPS * 32, 1, 1)
+        shared_bytes (min(O * D * 2, device.shared_bytes_per_group / 2))
+
 # CUDA: the `dense` projection's `planes` form (`dense.seismic`), single,
 # onto the exact codes, by the routine the exact level's gather shares.
 native readout_planes_rows for cuda from "cuda/readout_planes_rows.cu":
+    static (V, D, PT, NM, P)
+    project dense single (planes (top, bit3, rest, scales) over (V, D)) rows rms
+
+native readout_planes_rows for hip from "hip/readout_planes_rows.hip":
     static (V, D, PT, NM, P)
     project dense single (planes (top, bit3, rest, scales) over (V, D)) rows rms

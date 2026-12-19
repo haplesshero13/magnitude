@@ -36,6 +36,7 @@ mod bundle_identity_tests;
 pub(crate) mod test_support;
 pub mod cpu;
 mod cuda;
+mod hip;
 pub mod dimension;
 pub mod graph;
 mod graph_replays;
@@ -68,7 +69,7 @@ use crate::api::tensor::Records;
 use crate::api::tensor::{exclusive_pairs, Reaching, TensorInner};
 use crate::api::{CallError, OutputError};
 use crate::artifacts::ArtifactKey;
-use crate::backends::{CpuOpened, CudaOpened, OpenedKind};
+use crate::backends::{CpuOpened, CudaOpened, HipOpened, OpenedKind};
 use crate::completion::{Committed, DeviceCompletion, IssuedFailure};
 pub(crate) use crate::completion::RouteSubmission;
 use crate::driver::{collect_native_access, typed_buffer, write_zeros, Allocation};
@@ -203,6 +204,8 @@ pub(crate) struct NativeState {
     order: Mutex<()>,
     /// CUDA graphs of sealed-plan submissions (CUDA devices only).
     cuda_replays: cuda::CudaReplays,
+    /// HIP graphs of sealed-plan submissions (HIP devices only).
+    hip_replays: hip::HipReplays,
     /// Recorded Vulkan graphs of sealed-plan submissions (Vulkan devices
     /// only).
     #[cfg(not(target_os = "macos"))]
@@ -288,7 +291,7 @@ impl NativeState {
     /// A Metal schedule is host data no device holds, derived without a
     /// recording, and is not counted.
     pub(crate) fn graph_replays(&self) -> graph_replays::GraphReplays {
-        let counts = self.cuda_replays.counts();
+        let counts = self.cuda_replays.counts().plus(self.hip_replays.counts());
         #[cfg(not(target_os = "macos"))]
         let counts = counts.plus(self.vulkan_replays.counts());
         counts
@@ -315,7 +318,7 @@ impl NativeState {
 
     /// Cumulative host wall time (seconds) spent recording/instantiating graphs.
     pub(crate) fn graph_record_seconds(&self) -> f64 {
-        let seconds = self.cuda_replays.record_seconds();
+        let seconds = self.cuda_replays.record_seconds() + self.hip_replays.record_seconds();
         #[cfg(not(target_os = "macos"))]
         let seconds = seconds + self.vulkan_replays.record_seconds();
         seconds
@@ -324,7 +327,7 @@ impl NativeState {
     /// What the graphs of plan `plan`'s runs cost so far
     /// ([`Self::graph_replays`]).
     pub(crate) fn plan_graph_replays(&self, plan: u64) -> graph_replays::GraphReplays {
-        let counts = self.cuda_replays.plan_counts(plan);
+        let counts = self.cuda_replays.plan_counts(plan).plus(self.hip_replays.plan_counts(plan));
         #[cfg(not(target_os = "macos"))]
         let counts = counts.plus(self.vulkan_replays.plan_counts(plan));
         counts
@@ -360,6 +363,7 @@ impl NativeState {
     pub(crate) fn register_plan_key(&self, backend: BackendName, plan: u64) {
         match backend {
             BackendName::Cuda => self.cuda_replays.register_plan(plan),
+            BackendName::Hip => self.hip_replays.register_plan(plan),
             #[cfg(not(target_os = "macos"))]
             BackendName::Vulkan => self.vulkan_replays.register_plan(plan),
             _ => {}
@@ -370,6 +374,7 @@ impl NativeState {
     pub(crate) fn unregister_plan_key(&self, backend: BackendName, plan: u64) {
         match backend {
             BackendName::Cuda => self.cuda_replays.unregister_plan(plan),
+            BackendName::Hip => self.hip_replays.unregister_plan(plan),
             #[cfg(not(target_os = "macos"))]
             BackendName::Vulkan => self.vulkan_replays.unregister_plan(plan),
             _ => {}
@@ -380,6 +385,7 @@ impl NativeState {
     /// budget as a hold of it shrank ([`graph_replays::Replays::fit_to`]).
     fn fit_graphs(&self, budget: GraphCensus) {
         self.cuda_replays.fit_to(budget);
+        self.hip_replays.fit_to(budget);
         #[cfg(not(target_os = "macos"))]
         self.vulkan_replays.fit_to(budget);
         #[cfg(target_os = "macos")]
@@ -391,6 +397,7 @@ impl NativeState {
     fn clear_unheld_graphs(&self) {
         let unheld = || self.graph_budget.lock().expect("graph budget lock is never poisoned").holds == 0;
         self.cuda_replays.clear_unheld(unheld);
+        self.hip_replays.clear_unheld(unheld);
         #[cfg(not(target_os = "macos"))]
         self.vulkan_replays.clear_unheld(unheld);
         #[cfg(target_os = "macos")]
@@ -1015,6 +1022,10 @@ enum NativeRoute {
     Cuda {
         opened: Arc<CudaOpened>,
         launches: Launches<seismic_cuda::direct::DirectModule>,
+    },
+    Hip {
+        opened: Arc<HipOpened>,
+        launches: Launches<seismic_hip::direct::DirectModule>,
     },
     #[cfg(not(target_os = "macos"))]
     Vulkan {
@@ -1924,6 +1935,12 @@ pub(crate) fn cuda_dialect(opened: &crate::backends::CudaOpened) -> abi::Dialect
     ))
 }
 
+/// The dialect of an opened HIP device's native sources: HIP C++ with its
+/// device macros.
+pub(crate) fn hip_dialect(opened: &crate::backends::HipOpened) -> abi::Dialect {
+    abi::Dialect::Hip(abi::HipFeatures::of(&opened.info().properties))
+}
+
 /// One launch's program with `variants` as its entries. Every variant of a
 /// launch shares its source, so tuning forms all of them in one compile and
 /// preparation's single variant is served from that program. Variants that
@@ -2106,6 +2123,7 @@ fn rendered_programs(
             Ok(programs(metal_dialect(opened), asset(BackendName::Metal)?))
         }
         OpenedKind::Cuda(opened) => Ok(programs(cuda_dialect(opened), asset(BackendName::Cuda)?)),
+        OpenedKind::Hip(opened) => Ok(programs(hip_dialect(opened), asset(BackendName::Hip)?)),
         #[cfg(not(target_os = "macos"))]
         OpenedKind::Vulkan(opened) => {
             let entries = vulkan_device_entries(
@@ -2183,6 +2201,7 @@ fn launch_programs(
         #[cfg(target_os = "macos")]
         OpenedKind::Metal(opened) => metal_dialect(opened),
         OpenedKind::Cuda(opened) => cuda_dialect(opened),
+        OpenedKind::Hip(opened) => hip_dialect(opened),
         _ => return Ok(None),
     };
     let logical = module
@@ -2240,6 +2259,7 @@ pub(crate) fn backend_name(kind: &OpenedKind) -> BackendName {
         #[cfg(target_os = "macos")]
         OpenedKind::Metal(_) => BackendName::Metal,
         OpenedKind::Cuda(_) => BackendName::Cuda,
+        OpenedKind::Hip(_) => BackendName::Hip,
         #[cfg(not(target_os = "macos"))]
         OpenedKind::Vulkan(_) => BackendName::Vulkan,
     }
@@ -2257,6 +2277,7 @@ impl NativePrepared {
             #[cfg(target_os = "macos")]
             NativeRoute::Metal { launches, .. } => launches.programs::<seismic_metal::toolchain::MetalToolchain>(),
             NativeRoute::Cuda { launches, .. } => launches.programs::<seismic_cuda::toolchain::CudaToolchain>(),
+            NativeRoute::Hip { launches, .. } => launches.programs::<seismic_hip::toolchain::HipToolchain>(),
             #[cfg(not(target_os = "macos"))]
             NativeRoute::Vulkan { launches, .. } => launches.programs::<seismic_vulkan::toolchain::VulkanToolchain>(),
         }
@@ -2594,6 +2615,24 @@ impl NativePrepared {
                     );
                     (
                         NativeRoute::Cuda {
+                            opened: opened.clone(),
+                            launches,
+                        },
+                        toolchain,
+                    )
+                }
+                OpenedKind::Hip(opened) => {
+                    let (sources, requests) = rendered()?;
+                    let former = device.programs.hip();
+                    let launches = form_launches(former, &sources, &requests)?;
+                    launches.identify(&mut digest);
+                    let toolchain = format!(
+                        "{};driver {}",
+                        former.toolchain().identity().material,
+                        opened.info().driver_version
+                    );
+                    (
+                        NativeRoute::Hip {
                             opened: opened.clone(),
                             launches,
                         },
@@ -3102,6 +3141,45 @@ impl NativePrepared {
                         )));
                     }
                 }
+                NativeRoute::Hip { opened, launches } => {
+                    let (module, function) = launches.launch(ordinal);
+                    if participants > module.max_threads_per_block(function) {
+                        return Err(limit(format!(
+                            "launch `{}` requests {participants} threads per block; the function allows {}",
+                            launch.kernel,
+                            module.max_threads_per_block(function)
+                        )));
+                    }
+                    let available = opened.info().properties.shared_bytes_per_group.get();
+                    if shared_bytes + module.static_shared_bytes(function) > available {
+                        return Err(limit(format!(
+                            "launch `{}` needs {} shared bytes; the device allows {available}",
+                            launch.kernel,
+                            shared_bytes + module.static_shared_bytes(function)
+                        )));
+                    }
+                    if launch.grid.is_some() {
+                        let resident = module
+                            .active_blocks(opened.service(), function, participants, shared_bytes)
+                            .map_err(CallError::Execution)?
+                            * opened.info().properties.units.get();
+                        if resident == 0 {
+                            return Err(limit(format!(
+                                "launch `{}`: no compute unit holds one of its blocks",
+                                launch.kernel
+                            )));
+                        }
+                        let bound = groups.iter().product::<u64>();
+                        groups = [bound.min(resident), 1, 1];
+                    }
+                    let max_grid = opened.info().max_grid;
+                    if let Some(axis) = (0..3).find(|axis| groups[*axis] > max_grid[*axis]) {
+                        return Err(limit(format!(
+                            "launch `{}` requests {} blocks on axis {axis}; the device allows {}",
+                            launch.kernel, groups[axis], max_grid[axis]
+                        )));
+                    }
+                }
                 // The workgroup size and group memory are the pipeline's,
                 // checked at preparation; only the grid varies per call.
                 #[cfg(not(target_os = "macos"))]
@@ -3345,16 +3423,28 @@ impl NativePrepared {
             kernel: self,
             calls: &calls,
         };
-        transfer
-            .enqueue_cuda_kernel_batch(
-                self.public_device.device_id(),
-                wait_fences,
-                &access,
-                |queue, value, wait_events, record_event| {
-                    cuda::launch_on_transfer(queue, value, wait_events, record_event, &list)
-                },
-            )
-            .map(Some)
+        match &self.route {
+            NativeRoute::Hip { .. } => transfer
+                .enqueue_hip_kernel_batch(
+                    self.public_device.device_id(),
+                    wait_fences,
+                    &access,
+                    |queue, value, wait_events, record_event| {
+                        hip::launch_on_transfer(queue, value, wait_events, record_event, &list)
+                    },
+                )
+                .map(Some),
+            _ => transfer
+                .enqueue_cuda_kernel_batch(
+                    self.public_device.device_id(),
+                    wait_fences,
+                    &access,
+                    |queue, value, wait_events, record_event| {
+                        cuda::launch_on_transfer(queue, value, wait_events, record_event, &list)
+                    },
+                )
+                .map(Some),
+        }
     }
 
     pub(crate) fn call_with_commit(
@@ -4529,6 +4619,7 @@ pub fn submit_fill_copies(
 ) -> Result<graph::NativeGraphCompletion, CallError> {
     submit_fill_copies_with(device, runs, |device, after, runs| match &device.kind {
         OpenedKind::Cuda(opened) => cuda::encode_fill_copies(opened.service(), after, runs),
+        OpenedKind::Hip(opened) => hip::encode_fill_copies(opened.service(), after, runs),
         OpenedKind::Cpu(_) => {
             let start = trace::host_seconds();
             let mut steps = Vec::with_capacity(runs.len());
@@ -4689,9 +4780,9 @@ pub(super) fn submit_upload_mirror(
     if bytes == 0 {
         return Ok(());
     }
-    let OpenedKind::Cuda(opened) = &device.kind else {
+    if !matches!(&device.kind, OpenedKind::Cuda(_) | OpenedKind::Hip(_)) {
         unreachable!("submit_upload_mirror is only called when device.mirrors_upload_to_device() is true");
-    };
+    }
     let access = merge_access([(host.clone(), false), (device_alloc.clone(), true)]);
     let permits = access
         .iter()
@@ -4712,7 +4803,17 @@ pub(super) fn submit_upload_mirror(
         }
     }
     device.ran_work();
-    let encoded = cuda::encode_upload_mirror(opened.service(), &after, host, device_alloc, bytes);
+    let encoded = match &device.kind {
+        OpenedKind::Cuda(opened) => {
+            cuda::encode_upload_mirror(opened.service(), &after, host, device_alloc, bytes)
+        }
+        OpenedKind::Hip(opened) => {
+            hip::encode_upload_mirror(opened.service(), &after, host, device_alloc, bytes)
+        }
+        _ => unreachable!(
+            "submit_upload_mirror is only called when device.mirrors_upload_to_device() is true"
+        ),
+    };
     let route = Arc::new(match encoded {
         Ok(committed) => RouteSubmission::Committed(committed),
         Err(failure) => {
@@ -4893,8 +4994,9 @@ fn encode(first: &NativePrepared, work: &Encoding<'_, impl DispatchList>) -> Res
     #[cfg(target_os = "macos")]
     let mut buffers = Vec::new();
     assert!(
-        matches!(first.route, NativeRoute::Cuda { .. }) || queue == NativeQueue::Compute,
-        "only CUDA runs native compute work on the fill queue"
+        matches!(first.route, NativeRoute::Cuda { .. } | NativeRoute::Hip { .. })
+            || queue == NativeQueue::Compute,
+        "only CUDA/HIP runs native compute work on the fill queue"
     );
     match &first.route {
         NativeRoute::Cpu(route) => {
@@ -5061,6 +5163,12 @@ fn encode(first: &NativePrepared, work: &Encoding<'_, impl DispatchList>) -> Res
             &first.public_device.native.cuda_replays,
             first.public_device.native.graph_budget(),
             &first.public_device.native,
+            work,
+        ),
+        NativeRoute::Hip { opened, .. } => hip::encode(
+            opened.service(),
+            &first.public_device.native.hip_replays,
+            first.public_device.native.graph_budget(),
             work,
         ),
         #[cfg(not(target_os = "macos"))]

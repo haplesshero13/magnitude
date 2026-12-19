@@ -284,6 +284,7 @@ impl UniversalGpuProperties {
 pub fn provided(backend: BackendName, name: &str) -> Option<PropertyKind> {
     let names: &[(&str, PropertyKind)] = match backend {
         BackendName::Cuda => cuda::NAMES,
+        BackendName::Hip => hip::NAMES,
         BackendName::Vulkan => vulkan::NAMES,
         BackendName::Metal => metal::NAMES,
         BackendName::Cpu => cpu::NAMES,
@@ -295,6 +296,7 @@ pub fn provided(backend: BackendName, name: &str) -> Option<PropertyKind> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum DeviceProperties {
     Cuda(cuda::Properties),
+    Hip(hip::Properties),
     Vulkan(vulkan::Properties),
     Metal(metal::Properties),
     Cpu(cpu::Properties),
@@ -305,6 +307,7 @@ impl DeviceProperties {
     pub fn backend(&self) -> BackendName {
         match self {
             Self::Cuda(_) => BackendName::Cuda,
+            Self::Hip(_) => BackendName::Hip,
             Self::Vulkan(_) => BackendName::Vulkan,
             Self::Metal(_) => BackendName::Metal,
             Self::Cpu(_) => BackendName::Cpu,
@@ -316,6 +319,7 @@ impl DeviceValues for DeviceProperties {
     fn value(&self, name: &str) -> u64 {
         match self {
             Self::Cuda(properties) => properties.value(name),
+            Self::Hip(properties) => properties.value(name),
             Self::Vulkan(properties) => properties.value(name),
             Self::Metal(properties) => properties.value(name),
             Self::Cpu(properties) => properties.value(name),
@@ -324,6 +328,7 @@ impl DeviceValues for DeviceProperties {
     fn measured(&self, name: &str) -> Option<u64> {
         match self {
             Self::Cuda(properties) => properties.measured(name),
+            Self::Hip(properties) => properties.measured(name),
             Self::Vulkan(properties) => properties.measured(name),
             Self::Metal(properties) => properties.measured(name),
             Self::Cpu(properties) => properties.measured(name),
@@ -630,6 +635,45 @@ properties! {
 }
 
 properties! {
+    hip;
+    queries {
+        multiprocessor_count: Count,
+        warp_size: Count,
+        max_threads_per_block: Count,
+        max_threads_per_multiprocessor: Count,
+        max_shared_memory_per_block: Count,
+        max_shared_memory_per_multiprocessor: Count,
+        max_grid_dim_x: Count,
+        max_grid_dim_y: Count,
+        max_grid_dim_z: Count,
+        l2_cache_size: Count,
+        cooperative_launch: Support,
+        fp4_mma: Support,
+        max_registers_per_thread: Count,
+        max_registers_per_block: Count,
+    }
+    probes {}
+    properties {
+        // Universal GPU properties.
+        units: Count = query(multiprocessor_count);
+        subgroup_width: Count = query(warp_size);
+        max_group_threads: Count = query(max_threads_per_block);
+        shared_bytes_per_group: Count = query(max_shared_memory_per_block);
+        shared_bytes_per_unit: Count = query(max_shared_memory_per_multiprocessor);
+        max_grid_x: Count = query(max_grid_dim_x);
+        max_grid_y: Count = query(max_grid_dim_y);
+        max_grid_z: Count = query(max_grid_dim_z);
+        // HIP-specific properties (mirroring CUDA).
+        threads_per_unit: Count = query(max_threads_per_multiprocessor);
+        l2_bytes: Count = query(l2_cache_size);
+        cooperative_launch: Support = query(cooperative_launch);
+        fp4_mma: Support = query(fp4_mma);
+        registers_per_thread: Count = query(max_registers_per_thread);
+        registers_per_group: Count = query(max_registers_per_block);
+    }
+}
+
+properties! {
     vulkan;
     queries {
         amd_compute_units: Count,
@@ -811,6 +855,19 @@ impl DeviceValues for BackendFloor {
             (BackendName::Cuda, "fp4_mma") => 0,
             (BackendName::Cuda, "registers_per_thread") => 255,
             (BackendName::Cuda, "registers_per_group") => 65536,
+            (BackendName::Hip, "shared_bytes_per_group") => 64 * 1024,
+            (BackendName::Hip, "shared_bytes_per_unit") => 64 * 1024,
+            (BackendName::Hip, "max_group_threads") => 1024,
+            (BackendName::Hip, "subgroup_width") => 32,
+            (BackendName::Hip, "units") => 64,
+            (BackendName::Hip, "max_grid_x") => (1 << 31) - 1,
+            (BackendName::Hip, "max_grid_y" | "max_grid_z") => 65_535,
+            (BackendName::Hip, "threads_per_unit") => 1536,
+            (BackendName::Hip, "l2_bytes") => 8 * 1024 * 1024,
+            (BackendName::Hip, "cooperative_launch") => 1,
+            (BackendName::Hip, "fp4_mma") => 0,
+            (BackendName::Hip, "registers_per_thread") => 256,
+            (BackendName::Hip, "registers_per_group") => 65536,
             (BackendName::Vulkan, "units") => 16,
             (BackendName::Vulkan, "shared_bytes_per_group") => VULKAN_FLOOR_SHARED_BYTES,
             (BackendName::Vulkan, "shared_bytes_per_unit") => VULKAN_FLOOR_SHARED_BYTES,
@@ -971,7 +1028,7 @@ mod tests {
 
     #[test]
     fn every_gpu_backend_provides_the_universal_orthogonal_basis() {
-        for backend in [BackendName::Metal, BackendName::Cuda, BackendName::Vulkan] {
+        for backend in [BackendName::Metal, BackendName::Cuda, BackendName::Hip, BackendName::Vulkan] {
             for name in UNIVERSAL_GPU_PROPERTIES {
                 assert_eq!(
                     provided(backend, name),

@@ -271,7 +271,7 @@ pub(crate) fn bar_workspace_arena_bytes(
     // Exit mix + norm baseline (also validates overflow even on empty decoders).
     let mut peak = add(mul2(row_f32, 2)?, row_act)?;
 
-    let fuse_controller_gates = backend == seismic::BackendName::Cuda;
+    let fuse_controller_gates = matches!(backend, seismic::BackendName::Cuda | seismic::BackendName::Hip);
     let has_rcp_kernel = fuse_controller_gates && activation == Element::bf16();
 
     for (b_idx, block) in decoder.blocks.iter().enumerate() {
@@ -7637,7 +7637,7 @@ fn queue_sealed_chain_inner(
                                             .map_err(|e| e.to_string())?,
                                     )
                                     .map_err(|e| e.to_string())?;
-                                if device.backend() == seismic::BackendName::Cuda
+                                if matches!(device.backend(), seismic::BackendName::Cuda | seismic::BackendName::Hip)
                                     && device.has_side_queue()
                                 {
                                     let mut seq = device.native_sequence(NativeQueue::Fill);

@@ -210,7 +210,10 @@ pub fn mirrors_upload_to_device(
     topology: &crate::DeviceTopology,
     executor: &crate::Executor,
 ) -> bool {
-    if executor.backend() != seismic_lang::registry::BackendName::Cuda {
+    if !matches!(
+        executor.backend(),
+        seismic_lang::registry::BackendName::Cuda | seismic_lang::registry::BackendName::Hip
+    ) {
         return false;
     }
     if topology

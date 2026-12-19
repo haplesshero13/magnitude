@@ -44,6 +44,7 @@ pub struct Reports {
     pub cpu: CpuReport,
     pub metal: Vec<MetalReport>,
     pub cuda: Vec<CudaReport>,
+    pub hip: Vec<HipReport>,
     pub vulkan: Vec<VulkanReport>,
     /// The OS's display adapters (DXGI); empty where the OS has no adapter
     /// interface.
@@ -169,6 +170,54 @@ pub enum CudaMemory {
 }
 
 #[derive(Debug)]
+pub struct HipReport {
+    pub uuid: [u8; 16],
+    pub luid: Option<[u8; 8]>,
+    pub name: String,
+    pub driver: String,
+    pub admission: Result<(), String>,
+    pub total: u64,
+    pub max_allocation: u64,
+    pub allocation_granularity: u64,
+    pub integrated: bool,
+    pub prefers_direct_prefill: bool,
+    pub l2: Option<u64>,
+    pub host_node: HostNode,
+    pub memory: HipMemory,
+    pub kinds: Vec<KindReport>,
+    pub properties: Option<seismic_lang::device::DeviceProperties>,
+    pub peers: Vec<HipPeerReport>,
+}
+
+/// Peer-to-peer capability from one HIP device to `peer_uuid`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HipPeerReport {
+    pub peer_uuid: [u8; 16],
+    pub can_access_peer: bool,
+    pub native_atomic_supported: bool,
+    pub performance_rank: Option<i32>,
+}
+
+impl HipPeerReport {
+    pub fn interconnect_kind(&self) -> InterconnectKind {
+        if !self.can_access_peer {
+            InterconnectKind::HostStaged
+        } else if self.native_atomic_supported {
+            InterconnectKind::NvLink
+        } else {
+            InterconnectKind::PcieP2p
+        }
+    }
+}
+
+/// Whose memory a HIP device reports its memory is.
+#[derive(Debug)]
+pub enum HipMemory {
+    Host,
+    Own { usable: Result<u64, String> },
+}
+
+#[derive(Debug)]
 pub struct VulkanReport {
     pub uuid: [u8; 16],
     /// Its device type, which describes it.
@@ -270,6 +319,13 @@ fn stated_memory(reports: &Reports, uuid: [u8; 16]) -> Vec<bool> {
         .map(|cuda| matches!(cuda.memory, CudaMemory::Host))
         .chain(
             reports
+                .hip
+                .iter()
+                .filter(|hip| hip.uuid == uuid)
+                .map(|hip| matches!(hip.memory, HipMemory::Host)),
+        )
+        .chain(
+            reports
                 .vulkan
                 .iter()
                 .filter(|vulkan| vulkan.uuid == uuid)
@@ -304,6 +360,13 @@ fn device_cache(reports: &Reports, uuid: [u8; 16]) -> CacheSize {
         .iter()
         .filter(|cuda| cuda.uuid == uuid)
         .find_map(|cuda| cuda.l2)
+        .or_else(|| {
+            reports
+                .hip
+                .iter()
+                .filter(|hip| hip.uuid == uuid)
+                .find_map(|hip| hip.l2)
+        })
         .map_or(CacheSize::UNREPORTED, |bytes| CacheSize {
             bytes,
             is_last_level: false,
@@ -317,6 +380,13 @@ fn device_host_node(reports: &Reports, uuid: [u8; 16]) -> HostNode {
         .iter()
         .filter(|cuda| cuda.uuid == uuid)
         .map(|cuda| cuda.host_node)
+        .chain(
+            reports
+                .hip
+                .iter()
+                .filter(|hip| hip.uuid == uuid)
+                .map(|hip| hip.host_node),
+        )
         .chain(
             reports
                 .vulkan
@@ -341,6 +411,13 @@ fn adapter_luid(reports: &Reports, uuid: [u8; 16]) -> Option<[u8; 8]> {
                 .iter()
                 .filter(|cuda| cuda.uuid == uuid)
                 .find_map(|cuda| cuda.luid)
+        })
+        .or_else(|| {
+            reports
+                .hip
+                .iter()
+                .filter(|hip| hip.uuid == uuid)
+                .find_map(|hip| hip.luid)
         })
 }
 
@@ -385,13 +462,19 @@ pub fn build(revision: Revision, reports: &Reports) -> DeviceTopology {
             HostNode::Any,
         );
     }
-    for uuid in reports.cuda.iter().map(|cuda| cuda.uuid).chain(
-        reports
-            .vulkan
-            .iter()
-            .filter(|vulkan| vulkan.kind != ExecutorKind::Cpu)
-            .map(|vulkan| vulkan.uuid),
-    ) {
+    for uuid in reports
+        .cuda
+        .iter()
+        .map(|cuda| cuda.uuid)
+        .chain(reports.hip.iter().map(|hip| hip.uuid))
+        .chain(
+            reports
+                .vulkan
+                .iter()
+                .filter(|vulkan| vulkan.kind != ExecutorKind::Cpu)
+                .map(|vulkan| vulkan.uuid),
+        )
+    {
         builder.physical(
             PhysicalIdentity::Uuid(uuid),
             device_memory(reports, uuid),
@@ -416,6 +499,14 @@ pub fn build(revision: Revision, reports: &Reports) -> DeviceTopology {
             own.push((
                 PhysicalIdentity::Uuid(cuda.uuid),
                 Reported::new(cuda.total, ReportedBy::CudaTotalMemory),
+            ));
+        }
+    }
+    for hip in &reports.hip {
+        if device_memory(reports, hip.uuid) == DeviceMemory::Own {
+            own.push((
+                PhysicalIdentity::Uuid(hip.uuid),
+                Reported::new(hip.total, ReportedBy::HipTotalMemory),
             ));
         }
     }
@@ -704,6 +795,105 @@ pub fn build(revision: Revision, reports: &Reports) -> DeviceTopology {
         );
     }
 
+    // HIP: mirrors CUDA placement rules for AMD ROCm devices.
+    for hip in &reports.hip {
+        let memory = device_memory(reports, hip.uuid);
+        let physical = builder.device(&PhysicalIdentity::Uuid(hip.uuid));
+        let own = own_memory(&builder, physical);
+        let placement = hip.admission.clone().and_then(|()| {
+            if memory == DeviceMemory::Undecided {
+                return Err(undecided(reports, hip.uuid));
+            }
+            let usable = match &hip.memory {
+                HipMemory::Host => None,
+                HipMemory::Own { usable: Ok(usable) } => Some(*usable),
+                HipMemory::Own { usable: Err(error) } => {
+                    return Err(format!("its HIP context could not be created: {error}"));
+                }
+            };
+            let contracts = plan_placements(&hip.kinds, memory == DeviceMemory::Host)?;
+            Ok((usable, contracts))
+        });
+        let mut executor = builder.executor(ExecutorReport {
+            physical,
+            selector: ExecutorSelector::Hip { uuid: hip.uuid },
+            kind: if hip.integrated {
+                ExecutorKind::IntegratedGpu
+            } else {
+                ExecutorKind::DiscreteGpu
+            },
+            name: hip.name.clone(),
+            availability: availability(placement.as_ref().map(|_| ()).map_err(Clone::clone)),
+            driver: hip.driver.clone(),
+            limits: Limits {
+                max_allocation: AllocationLimit::Device {
+                    bytes: hip.max_allocation,
+                    by: ReportedBy::HipTotalMemory,
+                },
+                allocations: Ok(NativeAllocations {
+                    least: 0,
+                    granularity: hip.allocation_granularity,
+                    max_allocation: hip.max_allocation,
+                }),
+            },
+            tensor_operations: false,
+            prefers_direct_prefill: hip.prefers_direct_prefill,
+            has_side_queue: true,
+            wddm: hip.luid.is_some(),
+            properties: hip.properties,
+        });
+        let Ok((usable, contracts)) = placement else {
+            continue;
+        };
+        let paths = match usable {
+            None => KindPaths::Alike(host_class_paths(
+                &mut executor,
+                own,
+                host_ram,
+                Reported::new(hip.total, ReportedBy::HipTotalMemory),
+                ReportedBy::HipTotalBeyondDedicated,
+                GrantKind::HostLimit,
+                |_| None,
+            )),
+            Some(usable) => {
+                let status = hip
+                    .luid
+                    .filter(|luid| reports.adapters.iter().any(|adapter| adapter.luid == *luid))
+                    .map(|luid| GrantSource::DxgiLocalBudget { luid });
+                let host = match hip.luid.and_then(|luid| {
+                    shared_system_memory(&reports.adapters, Some(luid)).map(|shared| (luid, shared))
+                }) {
+                    Some((luid, shared)) => executor.granted(
+                        host_ram,
+                        Grant {
+                            bytes: Reported::new(shared, ReportedBy::DxgiSharedSystemMemory),
+                            kind: GrantKind::DiscreteHostAperture,
+                        },
+                        Some(GrantSource::DxgiNonLocalBudget { luid }),
+                    ),
+                    None => executor.ungranted(host_ram),
+                };
+                KindPaths::Own {
+                    device: executor.granted(
+                        own.expect("a HIP device whose memory is its own has a store").0,
+                        Grant {
+                            bytes: Reported::new(usable, ReportedBy::HipUsableMemory),
+                            kind: GrantKind::DeviceOpened,
+                        },
+                        status,
+                    ),
+                    host,
+                }
+            }
+        };
+        place_kinds(
+            &mut executor,
+            &hip.kinds,
+            &contracts,
+            |executor, kind| executor.kind(kind, &paths.along(kind)),
+        );
+    }
+
     for vulkan in &reports.vulkan {
         let memory = device_memory(reports, vulkan.uuid);
         let physical = if vulkan.kind == ExecutorKind::Cpu {
@@ -911,6 +1101,15 @@ pub fn build(revision: Revision, reports: &Reports) -> DeviceTopology {
                     .find(|cuda| cuda.uuid == src_uuid)
                     .and_then(|cuda| cuda.peers.iter().find(|peer| peer.peer_uuid == dst_uuid))
                     .map_or(InterconnectKind::HostStaged, CudaPeerReport::interconnect_kind),
+                (
+                    ExecutorSelector::Hip { uuid: src_uuid },
+                    ExecutorSelector::Hip { uuid: dst_uuid },
+                ) => reports
+                    .hip
+                    .iter()
+                    .find(|hip| hip.uuid == src_uuid)
+                    .and_then(|hip| hip.peers.iter().find(|peer| peer.peer_uuid == dst_uuid))
+                    .map_or(InterconnectKind::HostStaged, HipPeerReport::interconnect_kind),
                 _ => InterconnectKind::HostStaged,
             };
             transfers.push((src_store, dst_store, src_exec.id(), Some(interconnect)));

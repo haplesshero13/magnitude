@@ -81,6 +81,11 @@ native short_conv_rows for cuda from "cuda/short_conv_rows.cu":
         threadgroups (ceil_div(CH, 512), min(ceil_div(M, 16) + B, device.max_grid_y), 1)
         threads_per_threadgroup (128, 1, 1)
 
+native short_conv_rows for hip from "hip/short_conv_rows.hip":
+    launch short_conv_rows:
+        threadgroups (ceil_div(CH, 512), min(ceil_div(M, 16) + B, device.max_grid_y), 1)
+        threads_per_threadgroup (128, 1, 1)
+
 # Vulkan: the CUDA items (4 contiguous channels per invocation across a 16-row
 # tile, or publishing a slot's successor window), plus 32 bytes of shared
 # memory to broadcast each tile's resolved slot index and slot metadata across
@@ -159,6 +164,11 @@ native short_conv_project for vulkan from "vulkan/short_conv_project.comp":
 # `dense_expand`'s bands over two segments along x: u (the B and X streams
 # paired) then C (one stream).
 native short_conv_project for cuda from "cuda/short_conv_project.cu":
+    static (H, CH, BS, CS, XS)
+    where H > 0 and BS <= 1 and CS <= 1 and XS <= 1
+    project dense segmented ((b_weight, x_weight), c_weight) rows rms
+
+native short_conv_project for hip from "hip/short_conv_project.hip":
     static (H, CH, BS, CS, XS)
     where H > 0 and BS <= 1 and CS <= 1 and XS <= 1
     project dense segmented ((b_weight, x_weight), c_weight) rows rms
@@ -242,6 +252,14 @@ native causal_short_conv for metal from "metal/causal_short_conv.metal":
         threads_per_threadgroup (256, 1, 1)
 
 native causal_short_conv for cuda from "cuda/causal_short_conv.cu":
+    launch causal_short_conv_small when M <= VERIFY_ROWS:
+        threadgroups (ceil_div(CH, 128), 1, 1)
+        threads_per_threadgroup (128, 1, 1)
+    launch causal_short_conv when M > VERIFY_ROWS:
+        threadgroups (ceil_div(CH, 256), min(ceil_div(M, 32) + B, 65535), 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native causal_short_conv for hip from "hip/causal_short_conv.hip":
     launch causal_short_conv_small when M <= VERIFY_ROWS:
         threadgroups (ceil_div(CH, 128), 1, 1)
         threads_per_threadgroup (128, 1, 1)

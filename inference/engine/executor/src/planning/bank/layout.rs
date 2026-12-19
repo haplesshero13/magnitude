@@ -1157,7 +1157,7 @@ impl ExpertBankPlan {
         whole: bool,
     ) -> Result<Option<(u64, RecordTensors<u64>)>, String> {
         if !self.tier_copy_dma()
-            || self.backend != seismic::BackendName::Cuda
+            || !matches!(self.backend, seismic::BackendName::Cuda | seismic::BackendName::Hip)
             || whole
             || self.ceiling < 32
         {

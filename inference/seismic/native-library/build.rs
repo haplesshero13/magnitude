@@ -30,7 +30,7 @@ use magnitude_ggml::tables::{CODEBOOKS, GRIDS, GridPoints};
 use seismic_lang::external_tables::RepackTable;
 use seismic_lang::native_name::native_macro;
 use seismic_lang::producer_decl;
-use seismic_lang::producers::{CUDA_DECL, METAL_DECL, VULKAN_DECL};
+use seismic_lang::producers::{CUDA_DECL, HIP_DECL, METAL_DECL, VULKAN_DECL};
 use std::fmt::Write as _;
 
 /// A table space: its namespace and the accessor of a table's elements.
@@ -453,7 +453,7 @@ fn producers_header(backend: &str, decl: &producer_decl::Declaration, device: &s
         "the {backend} library's producers state no requirements"
     );
     let kind = |name: &str| name.to_uppercase();
-    let uint = if backend == "CUDA" { "unsigned" } else { "uint" };
+    let uint = if matches!(backend, "CUDA" | "HIP") { "unsigned" } else { "uint" };
     let locals = |pattern: &Pattern| -> String {
         if pattern.locals.is_empty() {
             return "true".to_owned();
@@ -617,14 +617,79 @@ fn main() {
     vulkan(&out);
     let metal = producer_decl::parse(METAL_DECL);
     let cuda = producer_decl::parse(CUDA_DECL);
+    let hip = producer_decl::parse(HIP_DECL);
     let vulkan_decl = producer_decl::parse(VULKAN_DECL);
     for (backend, decl, file, device, constant) in [
         ("Metal", &metal, "producers.h", "", "constant constexpr"),
         ("CUDA", &cuda, "producers.cuh", "__host__ __device__ ", "constexpr"),
+        ("HIP", &hip, "hip_producers.cuh", "__host__ __device__ ", "constexpr"),
     ] {
         std::fs::write(out.join(file), producers_header(backend, decl, device, constant)).expect("producers header");
     }
     std::fs::write(out.join("producers.glsl"), producers_glsl(&vulkan_decl)).expect("producers header");
+
+    // Emit the combined `NATIVE_LIBRARY` table, discovering any `hip/*.cuh`
+    // headers present in `seismic/native-library/hip/` so the HIP library
+    // embeds cleanly alongside CUDA without colliding on `<seismic/*.cuh>`.
+    let manifest_dir = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"),
+    );
+    let hip_dir = manifest_dir.join("hip");
+    println!("cargo:rerun-if-changed=hip");
+    let mut hip_headers: Vec<String> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&hip_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() && path.extension().and_then(|e| e.to_str()) == Some("cuh") {
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    println!("cargo:rerun-if-changed=hip/{name}");
+                    hip_headers.push(name.to_owned());
+                }
+            }
+        }
+    }
+    hip_headers.sort();
+    let mut lib_rs = String::from(
+        "pub const NATIVE_LIBRARY: &[(&str, &str)] = &[\n\
+         \x20   (\"element.h\", include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/metal/element.h\"))),\n\
+         \x20   (\"coherent.h\", include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/metal/coherent.h\"))),\n\
+         \x20   (\"packets.h\", include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/metal/packets.h\"))),\n\
+         \x20   (\"gather.h\", include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/metal/gather.h\"))),\n\
+         \x20   (\"slab.h\", include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/metal/slab.h\"))),\n\
+         \x20   (\"forms.h\", include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/metal/forms.h\"))),\n\
+         \x20   (\"activation.h\", include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/metal/activation.h\"))),\n\
+         \x20   (\"repack.h\", include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/metal/repack.h\"))),\n\
+         \x20   (\"producers.h\", include_str!(concat!(env!(\"OUT_DIR\"), \"/producers.h\"))),\n\
+         \x20   (\"tables.h\", include_str!(concat!(env!(\"OUT_DIR\"), \"/tables.h\"))),\n\
+         \x20   (\"element.cuh\", include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/cuda/element.cuh\"))),\n\
+         \x20   (\"packets.cuh\", include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/cuda/packets.cuh\"))),\n\
+         \x20   (\"slab.cuh\", include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/cuda/slab.cuh\"))),\n\
+         \x20   (\"producers.cuh\", include_str!(concat!(env!(\"OUT_DIR\"), \"/producers.cuh\"))),\n\
+         \x20   (\"tables.cuh\", include_str!(concat!(env!(\"OUT_DIR\"), \"/tables.cuh\"))),\n\
+         \x20   (\"rows16.cuh\", include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/cuda/rows16.cuh\"))),\n\
+         \x20   (\"gather.cuh\", include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/cuda/gather.cuh\"))),\n\
+         \x20   (\"activation.cuh\", include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/cuda/activation.cuh\"))),\n\
+         \x20   (\"repack.cuh\", include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/cuda/repack.cuh\"))),\n\
+         \x20   (\"hip/producers.cuh\", include_str!(concat!(env!(\"OUT_DIR\"), \"/hip_producers.cuh\"))),\n\
+         \x20   (\"hip/tables.cuh\", include_str!(concat!(env!(\"OUT_DIR\"), \"/tables.cuh\"))),\n",
+    );
+    for name in &hip_headers {
+        writeln!(
+            lib_rs,
+            "    (\"hip/{name}\", include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/hip/{name}\"))),"
+        )
+        .unwrap();
+    }
+    lib_rs.push_str(
+        "    (\"element.glsl\", include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/vulkan/element.glsl\"))),\n\
+         \x20   (\"packets.glsl\", include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/vulkan/packets.glsl\"))),\n\
+         \x20   (\"slab.glsl\", include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/vulkan/slab.glsl\"))),\n\
+         \x20   (\"activation.glsl\", include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/vulkan/activation.glsl\"))),\n\
+         \x20   (\"repack.glsl\", include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/vulkan/repack.glsl\"))),\n\
+         \x20   (\"producers.glsl\", include_str!(concat!(env!(\"OUT_DIR\"), \"/producers.glsl\"))),\n\
+         ];\n",
+    );
+    std::fs::write(out.join("native_library.rs"), lib_rs).expect("native_library.rs");
     // The zero Metal's lane producer enters a codebook's values at
     // (`codebooks::pairs`).
     let table_zero = metal

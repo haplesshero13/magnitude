@@ -62,6 +62,12 @@ native corrector_features for cuda from "cuda/corrector_features.cu":
         threadgroups (M, 1, 1)
         threads_per_threadgroup (256, 1, 1)
 
+native corrector_features for hip from "hip/corrector_features.hip":
+    static (V, K, H)
+    launch corrector_features:
+        threadgroups (M, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+
 native corrector_features for vulkan from "vulkan/corrector_features.comp":
     static (V, K, H)
     launch corrector_features:
@@ -108,6 +114,13 @@ native corrector_rows for metal from "metal/corrector_rows.metal":
         threads_per_threadgroup (256, 1, 1)
 
 native corrector_rows for cuda from "cuda/corrector_rows.cu":
+    static (N, R)
+    where R <= 1
+    launch corrector_rows:
+        threadgroups (M, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native corrector_rows for hip from "hip/corrector_rows.hip":
     static (N, R)
     where R <= 1
     launch corrector_rows:
@@ -161,6 +174,13 @@ native corrector_nodes for metal from "metal/corrector_nodes.metal":
         threads_per_threadgroup (256, 1, 1)
 
 native corrector_nodes for cuda from "cuda/corrector_nodes.cu":
+    static (J, K, H, TB)
+    where TB <= 1
+    launch corrector_nodes:
+        threadgroups (ceil_div(H, 1024), min(J * K, device.max_grid_y), min(S, device.max_grid_z))
+        threads_per_threadgroup (256, 1, 1)
+
+native corrector_nodes for hip from "hip/corrector_nodes.hip":
     static (J, K, H, TB)
     where TB <= 1
     launch corrector_nodes:
@@ -228,6 +248,13 @@ native corrector_attention for cuda from "cuda/corrector_attention.cu":
         threads_per_threadgroup (256, 1, 1)
         shared_bytes (N * 4 + 64)
 
+native corrector_attention for hip from "hip/corrector_attention.hip":
+    static (N, NH, W)
+    launch corrector_attention:
+        threadgroups (S * N, NH, 1)
+        threads_per_threadgroup (256, 1, 1)
+        shared_bytes (N * 4 + 64)
+
 native corrector_attention for vulkan from "vulkan/corrector_attention.comp":
     static (N, NH, W)
     launch corrector_attention:
@@ -267,6 +294,12 @@ native corrector_factors for metal from "metal/corrector_factors.metal":
         threads_per_threadgroup (256, 1, 1)
 
 native corrector_factors for cuda from "cuda/corrector_factors.cu":
+    static (N, H)
+    launch corrector_factors:
+        threadgroups (ceil_div(H, 1024), min(N, device.max_grid_y), min(S, device.max_grid_z))
+        threads_per_threadgroup (256, 1, 1)
+
+native corrector_factors for hip from "hip/corrector_factors.hip":
     static (N, H)
     launch corrector_factors:
         threadgroups (ceil_div(H, 1024), min(N, device.max_grid_y), min(S, device.max_grid_z))
@@ -324,6 +357,12 @@ native corrector_path for metal from "metal/corrector_path.metal":
         threads_per_threadgroup (256, 1, 1)
 
 native corrector_path for cuda from "cuda/corrector_path.cu":
+    static (J, K, F)
+    launch corrector_path:
+        threadgroups (S, 1, 1)
+        threads_per_threadgroup (256, 1, 1)
+
+native corrector_path for hip from "hip/corrector_path.hip":
     static (J, K, F)
     launch corrector_path:
         threadgroups (S, 1, 1)

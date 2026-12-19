@@ -26,7 +26,7 @@ pub fn formation_worker_count(
     let host_threads = host_threads.max(1);
     let per_worker = match backend {
         BackendName::Vulkan => 2 << 30,
-        BackendName::Cuda => 1 << 30,
+        BackendName::Cuda | BackendName::Hip => 1 << 30,
         BackendName::Metal | BackendName::Cpu => return host_threads,
     };
     let os_reserve = (os_available_bytes / 4).min(4 << 30);
@@ -1021,7 +1021,7 @@ pub mod device {
         /// transfers / fill DMA beside compute.
         pub fn has_side_queue(&self) -> bool {
             match &self.kind {
-                OpenedKind::Cuda(_) => true,
+                OpenedKind::Cuda(_) | OpenedKind::Hip(_) => true,
                 #[cfg(not(target_os = "macos"))]
                 OpenedKind::Vulkan(opened) => opened.service().has_side_queue(),
                 OpenedKind::Cpu(_) => false,
@@ -1044,7 +1044,7 @@ pub mod device {
             match &self.kind {
                 #[cfg(not(target_os = "macos"))]
                 OpenedKind::Vulkan(opened) => opened.service().is_lost(),
-                OpenedKind::Cuda(_) | OpenedKind::Cpu(_) => false,
+                OpenedKind::Cuda(_) | OpenedKind::Hip(_) | OpenedKind::Cpu(_) => false,
                 #[cfg(target_os = "macos")]
                 OpenedKind::Metal(_) => false,
             }
@@ -1278,6 +1278,7 @@ pub mod device {
         pub fn recorded_graph_bytes(&self) -> u64 {
             match &self.kind {
                 OpenedKind::Cuda(opened) => opened.service().recorded_graph_bytes(),
+                OpenedKind::Hip(opened) => opened.service().recorded_graph_bytes(),
                 #[allow(unreachable_patterns)]
                 _ => 0,
             }
@@ -1389,6 +1390,7 @@ pub mod device {
         pub fn prefers_direct_prefill(&self) -> bool {
             match &self.kind {
                 OpenedKind::Cuda(opened) => opened.service().prefers_direct_prefill(),
+                OpenedKind::Hip(opened) => opened.service().prefers_direct_prefill(),
                 _ => false,
             }
         }
@@ -1410,6 +1412,7 @@ pub mod device {
                 #[cfg(target_os = "macos")]
                 OpenedKind::Metal(_) => true,
                 OpenedKind::Cuda(opened) => opened.service().allocations_in_process_footprint(),
+                OpenedKind::Hip(opened) => opened.service().allocations_in_process_footprint(),
                 #[cfg(not(target_os = "macos"))]
                 OpenedKind::Vulkan(_) => false,
             }
@@ -1432,6 +1435,7 @@ pub mod device {
         pub fn mirrors_upload_to_device(&self) -> bool {
             match &self.kind {
                 OpenedKind::Cuda(opened) => !opened.service().memory_is_host(),
+                OpenedKind::Hip(opened) => !opened.service().memory_is_host(),
                 _ => false,
             }
         }

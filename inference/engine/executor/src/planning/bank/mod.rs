@@ -1269,7 +1269,7 @@ impl ExpertBankPlan {
         if self.whole() {
             return false;
         }
-        !self.tier_copy_dma() || self.backend == seismic::BackendName::Cuda
+        !self.tier_copy_dma() || matches!(self.backend, seismic::BackendName::Cuda | seismic::BackendName::Hip)
     }
 
     /// Whether this bank plan runs non-spinning GPU `routed_round`
