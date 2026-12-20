@@ -34,7 +34,6 @@ use seismic_lang::registry::{self, BackendName};
 use seismic_lang::types::DType;
 use seismic_native_target::CompatibilityIdentity;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
 use std::ffi::{c_int, CStr};
 use std::fmt;
 use std::sync::Arc;
@@ -147,7 +146,7 @@ impl DeviceLaunchLimits {
 
 const LOCAL_BYTES_PER_THREAD: u64 = 512 * 1024;
 /// Per-thread VGPR ceiling on AMD RDNA3/RDNA4/CDNA architectures.
-const MAX_REGISTERS_PER_THREAD: u64 = 256;
+pub(crate) const MAX_REGISTERS_PER_THREAD: u64 = 256;
 pub const CODEGEN_REGISTERS_PER_THREAD: u32 = 64;
 const ALLOCATION_ALIGNMENT: u64 = 256;
 
@@ -510,14 +509,12 @@ pub fn describe(ordinal: u32) -> Result<DeviceDescriptor, TargetError> {
         pci_attr(attr::PCI_BUS_ID)?,
         pci_attr(attr::PCI_DEVICE_ID)?,
     ];
-    let uuid = if let Some(device_uuid) = driver.device_uuid {
+    let uuid = {
         let mut uuid = [0u8; 16];
-        match driver.check(unsafe { device_uuid(&mut uuid, handle) }, "device UUID") {
+        match driver.check(unsafe { (driver.device_uuid)(&mut uuid, handle) }, "device UUID") {
             Ok(()) => uuid,
             Err(_) => fallback_uuid(pci, &decoded_name),
         }
-    } else {
-        fallback_uuid(pci, &decoded_name)
     };
     let integrated = driver
         .attribute(attr::INTEGRATED, handle)
@@ -2175,7 +2172,7 @@ fn fingerprint(
     }
     digest.update([0xff]);
     for rep in &dtypes.representations {
-        digest.update(rep.index().to_le_bytes());
+        put_str(&mut digest, registry::representation_info(*rep).name);
     }
     digest.update([
         u8::from(numerics.contraction_available),

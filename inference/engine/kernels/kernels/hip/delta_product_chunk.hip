@@ -68,7 +68,9 @@ constexpr u64 PIECE_BYTES = OPERAND_BYTES + static_cast<u64>(NV) * RECORD_BYTES;
 static_assert(RECORD_BYTES % 16 == 0 && OPERAND_BYTES % 16 == 0, "16-byte scratch records");
 static_assert(RECORD_BYTES <= static_cast<u64>(64) * DV + 2304, "fits declared pieces scratch");
 
-constexpr int STAGES = 3;
+// HIP copies synchronously in stage_piece, so a single stage fits 64 KiB LDS
+// (including DK = 256) with better occupancy.
+constexpr int STAGES = 1;
 
 struct Piece {
     int first;

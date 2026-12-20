@@ -72,6 +72,7 @@ use std::fmt;
 pub enum Configuration {
     Vulkan(seismic_vulkan::FormationTarget),
     Cuda { architecture: u32 },
+    Hip { gcn_arch: &'static str },
     Metal { tensor_ops: bool },
 }
 
@@ -80,6 +81,7 @@ impl Configuration {
         match self {
             Self::Vulkan(facts) => Dialect::Vulkan(abi::vulkan::VulkanFeatures::of_target(&facts)),
             Self::Cuda { .. } => Dialect::Cuda(abi::CudaFeatures::unopened()),
+            Self::Hip { .. } => Dialect::Hip(abi::HipFeatures::unopened()),
             Self::Metal { tensor_ops } => Dialect::Metal(abi::MetalFeatures::unopened(tensor_ops)),
         }
     }
@@ -273,6 +275,12 @@ enum Former {
         /// `clang --version`, which preprocesses the skeletons.
         preprocessor: String,
     },
+    Hip {
+        architectures: &'static [&'static str],
+        release: (u32, u32),
+        /// `clang --version`, which preprocesses the skeletons.
+        preprocessor: String,
+    },
     #[cfg(target_os = "macos")]
     Metal {
         language: seismic_metal::device_info::LanguageVersion,
@@ -281,6 +289,9 @@ enum Former {
         preprocessor: String,
     },
 }
+
+/// Offline HIP formation coverage target architectures.
+const HIP_COVERAGE_ARCHES: &[&str] = &["gfx1201"];
 
 /// The Vulkan floor's cooperative-matrix target: the baseline with the
 /// matrix path formed, whose sources no baseline formation compiles.
@@ -348,9 +359,15 @@ impl Former {
             BackendName::Cpu => Err(CoverageError::ToolchainUnavailable(
                 "CPU native implementations are Rust compiled with the program".into(),
             )),
-            BackendName::Hip => Err(CoverageError::ToolchainUnavailable(
-                "offline HIP formation coverage is not wired yet".into(),
-            )),
+            BackendName::Hip => {
+                let unavailable = |error| CoverageError::ToolchainUnavailable(format!("{error:?}"));
+                let release = seismic_hip::hiprtc::release().map_err(unavailable)?;
+                Ok(Self::Hip {
+                    architectures: HIP_COVERAGE_ARCHES,
+                    release,
+                    preprocessor: clang_identity()?,
+                })
+            }
         }
     }
 
@@ -379,6 +396,9 @@ impl Former {
             Self::Cuda { architectures, .. } => vec![Configuration::Cuda {
                 architecture: architectures[0],
             }],
+            Self::Hip { architectures, .. } => vec![Configuration::Hip {
+                gcn_arch: architectures[0],
+            }],
             #[cfg(target_os = "macos")]
             Self::Metal { .. } => vec![Configuration::Metal { tensor_ops: false }],
         }
@@ -401,6 +421,13 @@ impl Former {
                     })
                     .collect()
             }
+            (Self::Hip { architectures, .. }, Configuration::Hip { gcn_arch }) => architectures
+                .iter()
+                .filter(|candidate| **candidate != gcn_arch)
+                .map(|gcn_arch| Configuration::Hip {
+                    gcn_arch: *gcn_arch,
+                })
+                .collect(),
             #[cfg(target_os = "macos")]
             (Self::Metal { .. }, Configuration::Metal { tensor_ops }) => {
                 vec![Configuration::Metal {
@@ -431,6 +458,7 @@ impl Former {
         match self {
             Self::Vulkan => BackendName::Vulkan,
             Self::Cuda { .. } => BackendName::Cuda,
+            Self::Hip { .. } => BackendName::Hip,
             #[cfg(target_os = "macos")]
             Self::Metal { .. } => BackendName::Metal,
         }
@@ -450,6 +478,16 @@ impl Former {
                 release.0,
                 release.1,
                 seismic_cuda::nvrtc::COMPILE_OPTIONS.join(" ")
+            ),
+            Self::Hip {
+                architectures,
+                release,
+                preprocessor,
+            } => format!(
+                "hip;hiprtc {}.{};{};arch {architectures:?};{preprocessor}",
+                release.0,
+                release.1,
+                seismic_hip::hiprtc::COMPILE_OPTIONS.join(" ")
             ),
             #[cfg(target_os = "macos")]
             Self::Metal {
@@ -477,6 +515,12 @@ impl Former {
                 seismic_cuda::toolchain::material(&seismic_cuda::nvrtc::Formation::cubin(
                     *release,
                     architecture,
+                )),
+            ),
+            (Self::Hip { release, .. }, Configuration::Hip { gcn_arch }) => (
+                "hip",
+                seismic_hip::toolchain::material(&seismic_hip::hiprtc::Formation::new(
+                    *release, gcn_arch,
                 )),
             ),
             #[cfg(target_os = "macos")]
@@ -510,6 +554,7 @@ impl Former {
             (Self::Cuda { .. }, Configuration::Cuda { architecture }) => {
                 Target::Cuda { architecture }
             }
+            (Self::Hip { .. }, Configuration::Hip { gcn_arch }) => Target::Hip { gcn_arch },
             #[cfg(target_os = "macos")]
             (Self::Metal { language, .. }, Configuration::Metal { .. }) => Target::Metal {
                 language: *language,
@@ -801,7 +846,7 @@ fn preprocess_clang(skeletons: &[&str]) -> Result<Vec<Outcome>, CoverageError> {
             .map_err(|error| CoverageError::Skeleton(format!("writing a skeleton: {error}")))?;
         paths.push(path);
     }
-    let output = std::process::Command::new("clang")
+    let output = std::process::Command::new(clang_program())
         .args(["-x", "c++", "-E", "-P", "-w"])
         .args(&paths)
         .output()
@@ -835,10 +880,39 @@ fn preprocess_clang(skeletons: &[&str]) -> Result<Vec<Outcome>, CoverageError> {
 /// Ends each skeleton in a batched `clang -E`.
 const END: &str = "seismic_skeleton_end_";
 
-/// `clang --version`: the preprocessor that decides which CUDA and Metal
+fn clang_program() -> &'static std::ffi::OsStr {
+    static CLANG: std::sync::OnceLock<std::ffi::OsString> = std::sync::OnceLock::new();
+    CLANG
+        .get_or_init(|| {
+            if std::process::Command::new("clang")
+                .arg("--version")
+                .output()
+                .is_ok_and(|out| out.status.success())
+            {
+                return "clang".into();
+            }
+            for candidate in [
+                "/opt/rocm/lib/llvm/bin/clang",
+                "/opt/rocm/llvm/bin/clang",
+                "amdclang",
+            ] {
+                if std::process::Command::new(candidate)
+                    .arg("--version")
+                    .output()
+                    .is_ok_and(|out| out.status.success())
+                {
+                    return candidate.into();
+                }
+            }
+            "clang".into()
+        })
+        .as_os_str()
+}
+
+/// `clang --version`: the preprocessor that decides which CUDA, HIP, and Metal
 /// configurations a search keeps.
 fn clang_identity() -> Result<String, CoverageError> {
-    let output = std::process::Command::new("clang")
+    let output = std::process::Command::new(clang_program())
         .arg("--version")
         .output()
         .map_err(|error| CoverageError::ToolchainUnavailable(format!("clang: {error}")))?;
@@ -952,8 +1026,7 @@ impl<'m> Subject<'m> {
             .expect("a subject's entry has a native implementation")
     }
 
-    /// [`NativeImplementation::search_statics`] of `implementation`, once per
-    /// `fixed`.
+    /// [`DeviceBound::search_statics`] of `implementation`, once per `fixed`.
     fn statics(
         &self,
         implementation: &'m NativeImplementation,
@@ -971,6 +1044,7 @@ impl<'m> Subject<'m> {
             .entry((Bound::of(implementation), key))
             .or_insert_with(|| {
                 implementation
+                    .at_device(&seismic_lang::device::BackendFloor(implementation.backend))
                     .search_statics(fixed)
                     .expect("an implementation at bindings reads no element")
             })
@@ -1148,7 +1222,7 @@ impl<'m> Subject<'m> {
                     entries: entries.into_iter().flatten().map(|(entry, _)| entry).collect(),
                 }]
             }
-            Dialect::Cuda(_) | Dialect::Metal(_) => super::implementation_programs(
+            Dialect::Cuda(_) | Dialect::Hip(_) | Dialect::Metal(_) => super::implementation_programs(
                 dialect,
                 &logical,
                 &row.bindings,
@@ -1181,6 +1255,10 @@ impl<'m> Subject<'m> {
                     .map(|(name, value)| format!("#define {name} {value}\n"))
                     .collect()
             }
+            Configuration::Hip { gcn_arch } => seismic_hip::hiprtc::architecture_macros(gcn_arch)
+                .into_iter()
+                .map(|(name, value)| format!("#define {name} {value}\n"))
+                .collect(),
             Configuration::Vulkan(_) | Configuration::Metal { .. } => String::new(),
         };
         let dialect = row.configuration.dialect();
@@ -1268,7 +1346,10 @@ const UNSET: u16 = u16::MAX;
 
 impl<'m> Admissible<'m> {
     fn walk(implementation: &'m NativeImplementation, statics: &NativeSpecialization, variant_programs: bool) -> Self {
-        if implementation.infallible(statics) {
+        if implementation
+            .at_device(&seismic_lang::device::BackendFloor(implementation.backend))
+            .infallible(statics)
+        {
             Self::declared(implementation, statics, variant_programs)
         } else {
             Self::walked(implementation, statics, variant_programs)
@@ -1385,10 +1466,11 @@ impl<'m> Admissible<'m> {
         ) {
             parameter.values = lists.next().expect("one list per axis").clone();
         }
-        let within = within.narrowed(&self.statics)?;
+        let within = within
+            .at_device(&seismic_lang::device::BackendFloor(within.backend))
+            .narrowed(&self.statics)?;
         let mut first = None;
         within
-            .at_device(&seismic_lang::device::BackendFloor(within.backend))
             .walk_admissible(&self.statics, |configuration| {
                 first = Some(configuration.clone());
                 false
@@ -1775,7 +1857,12 @@ fn evaluate_chunk(subject: &Subject<'_>, rows: &[Row]) -> Result<Evaluation, Cov
             })
             .collect::<Result<_, _>>()?
     } else {
-        // CUDA and Metal: clang over every program of every row, in batches.
+        // CUDA, HIP, and Metal: clang over every program of every row, in batches.
+        let architecture_macros: &[&str] = match rows.first().map(|row| row.configuration) {
+            Some(Configuration::Cuda { .. }) => &seismic_cuda::nvrtc::ARCHITECTURE_MACROS,
+            Some(Configuration::Hip { .. }) => &seismic_hip::hiprtc::ARCHITECTURE_MACROS,
+            _ => &[],
+        };
         let texts = skeletons
             .iter()
             .flat_map(|programs| programs.iter().map(|skeleton| skeleton.text.as_str()))
@@ -1783,7 +1870,7 @@ fn evaluate_chunk(subject: &Subject<'_>, rows: &[Row]) -> Result<Evaluation, Cov
         for text in &texts {
             let unknown = predefined(text)
                 .into_iter()
-                .filter(|name| !seismic_cuda::nvrtc::ARCHITECTURE_MACROS.contains(&name.as_str()))
+                .filter(|name| !architecture_macros.contains(&name.as_str()))
                 .collect::<Vec<_>>();
             if !unknown.is_empty() {
                 return Err(CoverageError::Skeleton(format!(
@@ -2193,6 +2280,7 @@ fn form_values(
             .cloned()
             .or_else(|| {
                 implementation
+                    .at_device(&seismic_lang::device::BackendFloor(implementation.backend))
                     .search_form(form.0, form.1, form.2)
                     .expect("an implementation at bindings reads no element")
             });

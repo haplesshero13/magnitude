@@ -7,7 +7,7 @@ include!("attention.rs");
 /// The CUDA device, where the host has one or the runner requests CUDA
 /// ([`seismic_native_tests::devices`]).
 fn cuda() -> Option<Device> {
-    seismic_native_tests::devices(&[BackendName::Cuda]).into_iter().next()
+    seismic_native_tests::devices(&[BackendName::Cuda, BackendName::Hip]).into_iter().next()
 }
 
 fn cuda_decode(
@@ -36,16 +36,20 @@ fn cuda_prefill(
     geometry: Geometry,
     (warps, split_groups): (u64, u64),
 ) -> seismic::NativeKernel<attention_prefill::Entry> {
+    let mut spec = visible_prefill(device, dense_statics(qwen_form(statics(geometry), geometry)))
+        .with_static("SK", 0)
+        .with_param("WARPS", warps)
+        .with_param("SPLIT_GROUPS", split_groups)
+        .with_param("COLUMNS", 1);
+    if device.backend() == BackendName::Cuda {
+        spec = spec.with_param("STAGES", 2).with_param("QREG", 0);
+    } else {
+        spec = spec.with_param("STAGES", 1);
+    }
     declared::prepared(
         device,
         &attention_prefill::native_entry_with(attention_prefill::Elements { A: Element::bf16() }),
-        &visible_prefill(device, dense_statics(qwen_form(statics(geometry), geometry)))
-            .with_static("SK", 0)
-            .with_param("WARPS", warps)
-            .with_param("SPLIT_GROUPS", split_groups)
-            .with_param("STAGES", 2)
-            .with_param("COLUMNS", 1)
-            .with_param("QREG", 0),
+        &spec,
     )
     .unwrap()
 }

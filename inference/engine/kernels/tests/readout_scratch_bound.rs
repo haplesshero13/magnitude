@@ -103,12 +103,13 @@ fn wide_vocab_readout_prunes_dead_split_k_scratch_across_gpu_backends() {
         UnitsDevice { backend: BackendName::Metal, units: Some(80) },  // M5 Ultra
         UnitsDevice { backend: BackendName::Cuda, units: Some(82) },   // RTX 3090
         UnitsDevice { backend: BackendName::Cuda, units: Some(170) },  // RTX 5090
+        UnitsDevice { backend: BackendName::Hip, units: Some(64) },    // Radeon AI PRO R9700
     ];
 
     for device in &targets {
         let (max_project, max_head) = match device.backend {
             BackendName::Metal => (MAX_METAL_NON_PARTIALS_SCRATCH, MAX_METAL_NON_PARTIALS_SCRATCH),
-            BackendName::Vulkan | BackendName::Cuda => {
+            BackendName::Vulkan | BackendName::Cuda | BackendName::Hip => {
                 (MAX_VULKAN_CUDA_HEAD_SCRATCH, MAX_VULKAN_CUDA_HEAD_SCRATCH)
             }
             BackendName::Cpu => unreachable!(),

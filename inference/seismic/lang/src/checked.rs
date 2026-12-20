@@ -1392,6 +1392,47 @@ impl<I: std::borrow::Borrow<NativeImplementation>> DeviceBound<I> {
     ) -> Result<(), NativeSpecializationError> {
         self.implementation().walk_admissible_moving(base, moved, after, keep_going, visit)
     }
+
+    /// The first static values, in [`NativeImplementation::static_candidates`]
+    /// order, at which every specialization walk succeeds and admits at least
+    /// one configuration, with `fixed` holding the statics it names.
+    pub fn search_statics(
+        &self,
+        fixed: &[(&str, u64)],
+    ) -> Result<Option<NativeSpecialization>, NativeSpecializationError> {
+        self.implementation().search_statics(fixed)
+    }
+
+    /// The first admissible configuration holding `name` (of `launch`, or the
+    /// entry's) at `value`, over the static assignments [`Self::search_statics`]
+    /// walks.
+    pub fn search_form(
+        &self,
+        launch: Option<usize>,
+        name: &str,
+        value: u64,
+    ) -> Result<Option<NativeSpecialization>, NativeSpecializationError> {
+        self.implementation().search_form(launch, name, value)
+    }
+
+    /// Whether the `where` condition can hold at some configuration of the
+    /// parameter domains with each static dimension within `statics`.
+    pub fn may_admit(&self, statics: &impl Fn(&str) -> Option<(u64, u64)>) -> bool {
+        self.implementation().may_admit(statics)
+    }
+
+    /// Whether the `where` condition evaluates without failing at `statics`
+    /// under every configuration of the parameter domains.
+    pub fn infallible(&self, statics: &NativeSpecialization) -> bool {
+        self.implementation().infallible(statics)
+    }
+
+    /// The declaration with each tuning parameter's domain narrowed to the
+    /// values some configuration a walk at `statics` admits can hold, or
+    /// `None` when it admits none.
+    pub fn narrowed(&self, statics: &NativeSpecialization) -> Option<OnDevice> {
+        self.implementation().narrowed(statics).map(DeviceBound)
+    }
 }
 
 impl OnDevice {
@@ -4102,7 +4143,7 @@ impl NativeImplementation {
     /// decide as false prunes a partial assignment. `None` when no
     /// assignment over the candidates is admitted; `Unbound` where the
     /// admitted assignments depend on the element bindings.
-    pub fn search_statics(
+    fn search_statics(
         &self,
         fixed: &[(&str, u64)],
     ) -> Result<Option<NativeSpecialization>, NativeSpecializationError> {
@@ -4128,7 +4169,7 @@ impl NativeImplementation {
     /// pruning. `None` when no assignment over the candidates admits it;
     /// `Unbound` where the admitted configurations depend on the element
     /// bindings.
-    pub fn search_form(
+    fn search_form(
         &self,
         launch: Option<usize>,
         name: &str,
@@ -4222,7 +4263,7 @@ impl NativeImplementation {
     /// parameter domains with each static dimension within the inclusive
     /// bounds `statics` supplies: false only where it is false throughout
     /// ([`NativeCondition::may_hold`]).
-    pub fn may_admit(&self, statics: &impl Fn(&str) -> Option<(u64, u64)>) -> bool {
+    fn may_admit(&self, statics: &impl Fn(&str) -> Option<(u64, u64)>) -> bool {
         let Some(constraint) = &self.constraint else {
             return true;
         };
@@ -4235,7 +4276,7 @@ impl NativeImplementation {
     /// statics never fails: it visits exactly the configurations of the
     /// product the condition admits, in order, and so does a walk of the
     /// declaration with any parameter's domain narrowed.
-    pub fn infallible(&self, statics: &NativeSpecialization) -> bool {
+    fn infallible(&self, statics: &NativeSpecialization) -> bool {
         let Some(constraint) = &self.constraint else {
             return true;
         };
@@ -4255,7 +4296,7 @@ impl NativeImplementation {
     /// a rejected one's values of it, so it admits none holding the value.
     /// The walk of the narrowed declaration admits the same configurations
     /// in the same order wherever the condition cannot fail.
-    pub fn narrowed(&self, statics: &NativeSpecialization) -> Option<Self> {
+    fn narrowed(&self, statics: &NativeSpecialization) -> Option<Self> {
         let mut conjuncts = Vec::new();
         if let Some(constraint) = &self.constraint {
             constraint.conjuncts(&mut conjuncts);

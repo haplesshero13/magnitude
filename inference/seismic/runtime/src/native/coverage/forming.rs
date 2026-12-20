@@ -14,6 +14,9 @@ pub enum Target {
     Cuda {
         architecture: u32,
     },
+    Hip {
+        gcn_arch: &'static str,
+    },
     #[cfg(target_os = "macos")]
     Metal {
         language: seismic_metal::device_info::LanguageVersion,
@@ -102,6 +105,9 @@ fn formed(target: Target, program: &ProgramSource) -> Result<(), NativeCompilati
         }
         Target::Cuda { architecture } => {
             seismic_cuda::toolchain::form_cubin(program, architecture).map(|_| ())
+        }
+        Target::Hip { gcn_arch } => {
+            seismic_hip::toolchain::form_program(program, gcn_arch).map(|_| ())
         }
         #[cfg(target_os = "macos")]
         Target::Metal { language } => {

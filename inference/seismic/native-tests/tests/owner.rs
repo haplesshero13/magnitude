@@ -55,7 +55,7 @@ const VALUES: [u32; 16] = [
 /// The write operations of each backend's kernel, result row by row.
 fn operations(backend: BackendName) -> &'static [&'static str] {
     match backend {
-        BackendName::Cuda => &[
+        BackendName::Cuda | BackendName::Hip => &[
             "put",
             "put2 at even indices",
             "put2 at odd indices",

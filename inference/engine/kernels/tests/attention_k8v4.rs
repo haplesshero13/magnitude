@@ -698,7 +698,7 @@ fn decode_configs(backend: BackendName, geometry: Geometry) -> Vec<Vec<(&'static
     match backend {
         // The last configuration slices the query group as finely as the
         // group and the warps admit.
-        BackendName::Cuda => {
+        BackendName::Cuda | BackendName::Hip => {
             let slices = [8u64, 4, 2, 1]
                 .into_iter()
                 .find(|s| group as u64 % s == 0)

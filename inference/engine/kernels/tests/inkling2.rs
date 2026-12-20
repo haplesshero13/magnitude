@@ -21,8 +21,8 @@ use seismic::{BackendName, Charges, Device, Element, NativeSpecialization, Tenso
 use versions_common::{slab_arenas, Arena};
 
 fn devices() -> Vec<Device> {
-    use BackendName::{Cpu, Cuda, Metal, Vulkan};
-    seismic_native_tests::first_and_cpu(&[Cuda, Metal], &[Cuda, Metal, Vulkan, Cpu])
+    use BackendName::{Cpu, Cuda, Hip, Metal, Vulkan};
+    seismic_native_tests::first_and_cpu(&[Cuda, Hip, Metal], &[Cuda, Hip, Metal, Vulkan, Cpu])
 }
 
 fn pattern(count: usize, seed: u32, scale: f32) -> Vec<f32> {

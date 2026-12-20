@@ -171,15 +171,15 @@ extern "C" __global__ void __launch_bounds__(512, 1) message_gate_mix_norm_fused
     using WElem = ELEMENT_OF(SEISMIC_ELEMENT_W);
     using Norm = ELEMENT_OF(SEISMIC_NORM);
     extern __shared__ u16 shared_u16[];
-    // Layout inside 95232 B:
+    // Single-buffered layout inside 60416 B (< 64 KiB LDS):
     //   row_partials[16 * 16] f32 (1024 B = 512 u16),
-    //   a_sh[2][16 * 64] (4096 B = 2048 u16),
-    //   wg_sh[2][128 * 64] (32768 B = 16384 u16),
-    //   wf_sh[2][128 * 64] (32768 B = 16384 u16),
+    //   a_sh[16 * 64] (2048 B = 1024 u16),
+    //   wg_sh[128 * 64] (16384 B = 8192 u16),
+    //   wf_sh[128 * 64] (16384 B = 8192 u16),
     //   y_smem[3 * 16 * 64] float2 (24576 B = 12288 u16).
-    auto stage_a = [&](u32 s) -> u16 * { return shared_u16 + 512u + (s ? 1024u : 0u); };
-    auto stage_wg = [&](u32 s) -> u16 * { return shared_u16 + 2560u + (s ? 8192u : 0u); };
-    auto stage_wf = [&](u32 s) -> u16 * { return shared_u16 + 18944u + (s ? 8192u : 0u); };
+    u16 *const a_sh = shared_u16 + 512u;
+    u16 *const wg_sh = shared_u16 + 1536u;
+    u16 *const wf_sh = shared_u16 + 9728u;
 
     const u64 q = blockIdx.x;
     const u64 H = SEISMIC_DIM_H;
@@ -226,8 +226,8 @@ extern "C" __global__ void __launch_bounds__(512, 1) message_gate_mix_norm_fused
             seismic_prefetch_l2(norm_p + i * SEISMIC_NORM_STRIDE_1 * Norm::bytes);
     }
     if (can_mma) {
-        message_gate::cp_async_swizzled_k64<WElem>(stage_wg(0u), w_gain, 0u, H, 0u, wg_s0, 0u, K, 128u);
-        message_gate::cp_async_swizzled_k64<WElem>(stage_wf(0u), w_forget, 0u, H, 0u, wf_s0, 0u, K, 128u);
+        message_gate::cp_async_swizzled_k64<WElem>(wg_sh, w_gain, 0u, H, 0u, wg_s0, 0u, K, 128u);
+        message_gate::cp_async_swizzled_k64<WElem>(wf_sh, w_forget, 0u, H, 0u, wf_s0, 0u, K, 128u);
         seismic_cp_async_commit();
     }
     seismic_dependency_wait();
@@ -330,7 +330,7 @@ extern "C" __global__ void __launch_bounds__(512, 1) message_gate_mix_norm_fused
 
         auto store_y = [&](u32 idx, float v00, float v01, float v10, float v11) {
             if (idx < SMEM_H_TILES) {
-                float2 *ys = reinterpret_cast<float2 *>(shared_u16 + 35328u);
+                float2 *ys = reinterpret_cast<float2 *>(shared_u16 + 17920u);
                 ys[y_smem_idx(idx, g, col_pair_base)] = make_float2(v00, v01);
                 ys[y_smem_idx(idx, g + 8u, col_pair_base)] = make_float2(v10, v11);
             } else {
@@ -341,7 +341,7 @@ extern "C" __global__ void __launch_bounds__(512, 1) message_gate_mix_norm_fused
         };
         auto load_y = [&](u32 idx, float &v00, float &v01, float &v10, float &v11) {
             if (idx < SMEM_H_TILES) {
-                const float2 *ys = reinterpret_cast<const float2 *>(shared_u16 + 35328u);
+                const float2 *ys = reinterpret_cast<const float2 *>(shared_u16 + 17920u);
                 const float2 a = ys[y_smem_idx(idx, g, col_pair_base)];
                 const float2 b = ys[y_smem_idx(idx, g + 8u, col_pair_base)];
                 v00 = a.x;
@@ -356,12 +356,12 @@ extern "C" __global__ void __launch_bounds__(512, 1) message_gate_mix_norm_fused
         };
 
         message_gate::cp_async_swizzled_k64<LowElem>(
-            stage_a(0u), low, row0, SEISMIC_DIM_M, 0u, SEISMIC_LOW_STRIDE_0, 0u, K, 16u);
+            a_sh, low, row0, SEISMIC_DIM_M, 0u, SEISMIC_LOW_STRIDE_0, 0u, K, 16u);
         if (my > blockIdx.y) {
             message_gate::cp_async_swizzled_k64<WElem>(
-                stage_wg(0u), w_gain, 0u, H, 0u, wg_s0, 0u, K, 128u);
+                wg_sh, w_gain, 0u, H, 0u, wg_s0, 0u, K, 128u);
             message_gate::cp_async_swizzled_k64<WElem>(
-                stage_wf(0u), w_forget, 0u, H, 0u, wf_s0, 0u, K, 128u);
+                wf_sh, w_forget, 0u, H, 0u, wf_s0, 0u, K, 128u);
         }
         seismic_cp_async_commit();
 
@@ -372,12 +372,26 @@ extern "C" __global__ void __launch_bounds__(512, 1) message_gate_mix_norm_fused
         float acc_f[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 
         for (u64 step = 0u; step < total_steps; ++step) {
-            const u32 st = static_cast<u32>(step & 1u);
             seismic_cp_async_wait<0>();
             __syncthreads();
 
+            if (kt == 0u) {
+                acc_g[0] = acc_g[1] = acc_g[2] = acc_g[3] = 0.0f;
+                acc_f[0] = acc_f[1] = acc_f[2] = acc_f[3] = 0.0f;
+            }
+            const u32 k_rem = static_cast<u32>(min(static_cast<u64>(64u), K - kt * 64u));
+            for (u32 k_off = 0u; k_off < k_rem; k_off += 16u) {
+                u32 a[4], b4[4];
+                message_gate::ldmatrix_a_k16(a_sh, 0u, k_off, lane, a);
+                message_gate::ldmatrix_b_pair_k16(wg_sh, wf_sh, warp * 8u, k_off, lane, b4);
+                const u32 bg[2] = {b4[0], b4[1]};
+                const u32 bf[2] = {b4[2], b4[3]};
+                message_gate::Mma16<WElem>::mma(acc_g, a, bg);
+                message_gate::Mma16<WElem>::mma(acc_f, a, bf);
+            }
+
             if (step + 1u < total_steps) {
-                const u32 nxt = st ^ 1u;
+                __syncthreads();
                 u32 nht = ht;
                 u64 nkt = kt + 1u;
                 if (nkt == k_tiles) {
@@ -388,31 +402,13 @@ extern "C" __global__ void __launch_bounds__(512, 1) message_gate_mix_norm_fused
                 const u64 nk0 = nkt * 64u;
                 if (!single_k) {
                     message_gate::cp_async_swizzled_k64<LowElem>(
-                        stage_a(nxt), low, row0, SEISMIC_DIM_M, 0u, SEISMIC_LOW_STRIDE_0, nk0, K, 16u);
+                        a_sh, low, row0, SEISMIC_DIM_M, 0u, SEISMIC_LOW_STRIDE_0, nk0, K, 16u);
                 }
                 message_gate::cp_async_swizzled_k64<WElem>(
-                    stage_wg(nxt), w_gain, nh_base, H, 0u, wg_s0, nk0, K, 128u);
+                    wg_sh, w_gain, nh_base, H, 0u, wg_s0, nk0, K, 128u);
                 message_gate::cp_async_swizzled_k64<WElem>(
-                    stage_wf(nxt), w_forget, nh_base, H, 0u, wf_s0, nk0, K, 128u);
+                    wf_sh, w_forget, nh_base, H, 0u, wf_s0, nk0, K, 128u);
                 seismic_cp_async_commit();
-            }
-
-            if (kt == 0u) {
-                acc_g[0] = acc_g[1] = acc_g[2] = acc_g[3] = 0.0f;
-                acc_f[0] = acc_f[1] = acc_f[2] = acc_f[3] = 0.0f;
-            }
-            const u32 k_rem = static_cast<u32>(min(static_cast<u64>(64u), K - kt * 64u));
-            const u16 *a_ptr = stage_a(single_k ? 0u : st);
-            const u16 *wg_ptr = stage_wg(st);
-            const u16 *wf_ptr = stage_wf(st);
-            for (u32 k_off = 0u; k_off < k_rem; k_off += 16u) {
-                u32 a[4], b4[4];
-                message_gate::ldmatrix_a_k16(a_ptr, 0u, k_off, lane, a);
-                message_gate::ldmatrix_b_pair_k16(wg_ptr, wf_ptr, warp * 8u, k_off, lane, b4);
-                const u32 bg[2] = {b4[0], b4[1]};
-                const u32 bf[2] = {b4[2], b4[3]};
-                message_gate::Mma16<WElem>::mma(acc_g, a, bg);
-                message_gate::Mma16<WElem>::mma(acc_f, a, bf);
             }
 
             ++kt;
@@ -486,10 +482,10 @@ extern "C" __global__ void __launch_bounds__(512, 1) message_gate_mix_norm_fused
         }
 
         // Sum `sq0` (row `g`) and `sq1` (row `g + 8`) across the 4 lanes per row, then 16 warps.
-        sq0 += __shfl_xor(sq0, 1);
-        sq0 += __shfl_xor(sq0, 2);
-        sq1 += __shfl_xor(sq1, 1);
-        sq1 += __shfl_xor(sq1, 2);
+        sq0 += seismic_shfl_xor_f32(sq0, 1);
+        sq0 += seismic_shfl_xor_f32(sq0, 2);
+        sq1 += seismic_shfl_xor_f32(sq1, 1);
+        sq1 += seismic_shfl_xor_f32(sq1, 2);
         float *row_partials = reinterpret_cast<float *>(shared_u16);
         if (t == 0u) {
             row_partials[g * 16u + warp] = sq0;

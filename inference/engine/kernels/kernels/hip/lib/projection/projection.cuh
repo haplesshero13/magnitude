@@ -155,8 +155,7 @@ template <int GROUPS_, int RESIDENCY> struct GroupBarrier {
 // a launch that omits what a block lays out there fails at that launch, not
 // by writing past the block's memory.
 __device__ __forceinline__ void require_dynamic_shared(u64 bytes) {
-    const u32 declared =
-        reinterpret_cast<const __attribute__((address_space(4))) u32 *>(__builtin_amdgcn_dispatch_ptr())[7];
+    const u32 declared = static_cast<const u32 *>(__builtin_amdgcn_dispatch_ptr())[7];
     if (bytes > declared)
         __builtin_trap();
 }
@@ -2564,7 +2563,8 @@ struct GemmShape {
     static constexpr int MI = BM / WM / 16; // m16 tiles per warp
     static constexpr int NJ = 8 / WN;       // weight tiles per warp
     static_assert(MI * 16 * WM == BM && NJ * WN == 8, "warp tiling covers the block tile");
-    static_assert(STAGES >= 2 && STAGES <= 5, "a record buffer is reloaded only after its superblock's k-blocks");
+    static_assert(STAGES >= 1 && STAGES <= 5, "a record buffer is reloaded only after its superblock's k-blocks");
+    static constexpr int RECORD_BUFFERS = STAGES == 1 ? 1 : 2;
     template <bool S8, bool FP4 = false, bool MXFP8 = false, bool SWIZZLE_A = false>
     static constexpr int A_PITCH = S8 ? 80 : (FP4 ? 48 : (MXFP8 ? 64 : (SWIZZLE_A ? 128 : 144)));
     // Activation bytes per row per stage (s8 rows carry their groups; FP4 rows
@@ -2607,7 +2607,7 @@ struct GemmShape {
     template <class WA, class WB> static constexpr int RECORDS = 128 * (RECORD<WA> + RECORD<WB>);
     template <class WA, class WB, bool S8, bool FP4 = false, bool MXFP8 = false>
     static constexpr int LAYOUT_BYTES =
-        STAGES * STAGE_BYTES<WA, WB, S8, FP4, MXFP8> + 2 * RECORDS<WA, WB> + A_SCALE_BYTES<MXFP8> +
+        STAGES * STAGE_BYTES<WA, WB, S8, FP4, MXFP8> + RECORD_BUFFERS * RECORDS<WA, WB> + A_SCALE_BYTES<MXFP8> +
         (Same<WB, NoWeight>::value ? 1 : 2) * WARPS * COEF_AREA<WA, WB, S8, FP4 || MXFP8>;
     // Shared bytes (the declared `shared_bytes` of a GEMM launch), a bound on
     // every representation's layout:
@@ -2670,9 +2670,9 @@ template <class Shape> __device__ __forceinline__ u64 gemm_band() {
 // multiplying warps spill) and bulk (TMA) copies of the 128-byte activation
 // rows all measured slower.
 constexpr u32 SMALL_GEMM_ROWS = 64;
-using SmallGemm = GemmShape<64, 1, 8, 3, true>;
+using SmallGemm = GemmShape<64, 1, 8, 1, true>;
 template <unsigned ROTATE, unsigned BLOCKS = 0>
-using LargeGemm = GemmShape<128, 1, 8, 2, true, ROTATE, 1, (int)BLOCKS>;
+using LargeGemm = GemmShape<128, 1, 8, 1, true, ROTATE, 1, (int)BLOCKS>;
 template <bool COND, class T, class F> struct SelectType {
     using type = F;
 };
@@ -3868,9 +3868,10 @@ template <class Shape, class WA, class WB, bool S8, bool FP4 = false, bool MXFP8
     static constexpr int RECORD_B = Shape::template RECORD<WB>;
     static constexpr int STAGE = Shape::template STAGE_BYTES<WA, WB, S8, FP4, MXFP8>;
     static constexpr int BUFFER = Shape::template RECORDS<WA, WB>;
+    static constexpr int RECORD_BUFFERS = Shape::RECORD_BUFFERS;
     static constexpr int RECORDS = Shape::STAGES * STAGE;
     static constexpr int A_SCALES = Shape::template A_SCALE_BYTES<MXFP8>;
-    static constexpr int AREAS = RECORDS + 2 * BUFFER + A_SCALES;
+    static constexpr int AREAS = RECORDS + RECORD_BUFFERS * BUFFER + A_SCALES;
     static_assert(Shape::template LAYOUT_BYTES<WA, WB, S8, FP4, MXFP8> ==
                       AREAS + STREAMS * Shape::WARPS * Shape::template COEF_AREA<WA, WB, S8, FP4 || MXFP8>,
                   "the layout of GemmShape");
@@ -3884,13 +3885,14 @@ template <class Shape, class WA, class WB, bool S8, bool FP4 = false, bool MXFP8
 
     __device__ __forceinline__ u8 *stage(int s) const { return shared + s * STAGE; }
     __device__ __forceinline__ u8 *a_scales(u64 kb) const {
-        return shared + RECORDS + 2 * BUFFER + (int)((kb / 8) % 2) * (Shape::BM * 16);
+        return shared + RECORDS + RECORD_BUFFERS * BUFFER + (int)((kb / 8) % 2) * (Shape::BM * 16);
     }
     __device__ __forceinline__ const u8 *codes(int s, int stream, int tile) const {
         return shared + s * STAGE + ROWS + (stream == 0 ? tile * TILE_A : 8 * TILE_A + tile * TILE_B);
     }
     __device__ __forceinline__ const u8 *records(u64 kb, int stream) const {
-        return shared + RECORDS + (kb / 4) % 2 * BUFFER + (stream == 0 ? 0 : 128 * RECORD_A);
+        return shared + RECORDS + (RECORD_BUFFERS == 1 ? 0 : (int)((kb / 4) % 2)) * BUFFER +
+               (stream == 0 ? 0 : 128 * RECORD_A);
     }
     __device__ __forceinline__ float *area(u32 warp, int stream) const {
         return reinterpret_cast<float *>(
@@ -3913,7 +3915,8 @@ template <class Shape, class WA, class WB, bool S8, bool FP4 = false, bool MXFP8
             for (u64 d = 0; d < count; ++d) {
                 if (index + d != 0 && (kb + d) % 4 != 0)
                     continue;
-                u8 *buffer = weights.shared + RECORDS + (kb + d) / 4 % 2 * BUFFER;
+                u8 *buffer =
+                    weights.shared + RECORDS + (RECORD_BUFFERS == 1 ? 0 : (int)(((kb + d) / 4) % 2)) * BUFFER;
                 a.records(weights.wa, weights.tile0, weights.tiles, buffer, (kb + d) / 4, weights.ktotal);
                 if constexpr (PAIR)
                     b.records(weights.wb, weights.tile0, weights.tiles, buffer + 128 * RECORD_A, (kb + d) / 4,
@@ -4905,27 +4908,38 @@ __device__ __forceinline__ void gemm_segment(u8 *shared, const Rows &source, u32
                         acc[s][j][mi][h][e] = 0.0f;
 
     if constexpr (Shape::SPAN == 1) {
+        if constexpr (Shape::STAGES == 1) {
+            for (u64 kb = 0; kb < kblocks; ++kb) {
+                load(0, kb, kb == 0);
+                __syncthreads();
+                if (active)
+                    multiply(acc, 0, kb);
+                if (kb + 1 < kblocks)
+                    __syncthreads();
+            }
+        } else {
 #pragma unroll
-        for (int s = 0; s < Shape::STAGES - 1; ++s) {
-            if ((u64)s < kblocks)
-                load(s, s, s == 0);
-            seismic_cp_async_commit();
-        }
-        int stage = 0;
-        int next_stage = Shape::STAGES - 1;
-        for (u64 kb = 0; kb < kblocks; ++kb) {
-            seismic_cp_async_wait<Shape::STAGES - 2>();
-            __syncthreads();
-            const u64 next = kb + Shape::STAGES - 1;
-            if (next < kblocks)
-                load(next_stage, next, false);
-            seismic_cp_async_commit();
-            if (active)
-                multiply(acc, stage, kb);
-            if (++stage == Shape::STAGES)
-                stage = 0;
-            if (++next_stage == Shape::STAGES)
-                next_stage = 0;
+            for (int s = 0; s < Shape::STAGES - 1; ++s) {
+                if ((u64)s < kblocks)
+                    load(s, s, s == 0);
+                seismic_cp_async_commit();
+            }
+            int stage = 0;
+            int next_stage = Shape::STAGES - 1;
+            for (u64 kb = 0; kb < kblocks; ++kb) {
+                seismic_cp_async_wait<Shape::STAGES - 2>();
+                __syncthreads();
+                const u64 next = kb + Shape::STAGES - 1;
+                if (next < kblocks)
+                    load(next_stage, next, false);
+                seismic_cp_async_commit();
+                if (active)
+                    multiply(acc, stage, kb);
+                if (++stage == Shape::STAGES)
+                    stage = 0;
+                if (++next_stage == Shape::STAGES)
+                    next_stage = 0;
+            }
         }
     } else {
         // Spans of SPAN k-blocks rotate through STAGES / SPAN span slots: the
@@ -5481,79 +5495,91 @@ __device__ __forceinline__ void gemm_segment_s8(u8 *shared, const Rows &source, 
                     for (int e = 0; e < 4; ++e)
                         acc[s][j][mi][h][e] = 0.0f;
 
+    if constexpr (Shape::STAGES > 1) {
 #pragma unroll
-    for (int s = 0; s < Shape::STAGES - 1; ++s) {
-        if ((u64)s < kblocks)
-            load(s, s);
-        seismic_cp_async_commit();
+        for (int s = 0; s < Shape::STAGES - 1; ++s) {
+            if ((u64)s < kblocks)
+                load(s, s);
+            seismic_cp_async_commit();
+        }
     }
     for (u64 kb = 0; kb < kblocks; ++kb) {
-        seismic_cp_async_wait<Shape::STAGES - 2>();
-        __syncthreads();
-        const u64 next = kb + Shape::STAGES - 1;
-        if (next < kblocks)
-            load((int)(next % Shape::STAGES), next);
-        seismic_cp_async_commit();
-        if (!active)
-            continue;
-        const int stage = (int)(kb % Shape::STAGES);
-        const u8 *base = weights.stage(stage);
-        weights.decode(stage, kb, warp, wn * NJ * 16);
-        typename WA::Raw raw_a[NJ];
-        typename WB::Raw raw_b[NJ];
-#pragma unroll
-        for (int j = 0; j < NJ; ++j) {
-            const int tile_local = wn * NJ + j;
-            const u64 tile = tile0 + tile_local;
-            raw_a[j] = gemm_raw<ENTRIES>(wa, weights.codes(stage, 0, tile_local), tile, kbegin + kb, lane);
-            if constexpr (PAIR)
-                raw_b[j] = gemm_raw<ENTRIES>(wb, weights.codes(stage, 1, tile_local), tile, kbegin + kb, lane);
-        }
-        const float2 *staged_groups = reinterpret_cast<const float2 *>(base + Shape::BM * PITCH);
-        constexpr bool K64_FOLD = Rows::group64() && s8_group64<true, WA, WB>();
-        constexpr bool STREAM_A =
-            (NJ == 1 && !PAIR && (WA::DENSE || WA::GROUP >= 32 || staged_multiplier<WA, true>()));
-        if constexpr (K64_FOLD) {
-#pragma unroll
-            for (int j = 0; j < NJ; ++j)
-                gemm_tile_s8_k64<Shape, ENTRIES, PAIR>(acc[0][j], acc[1][j], wa, raw_a[j], coefficients_a, wb, raw_b[j],
-                                                       coefficients_b, j, base, staged_groups, wm, live_tiles);
-        } else if constexpr (STREAM_A) {
-            // Single-stream NJ==1 tile (e.g. LargeGemm BM=128 MI=8): stream
-            // each `mi` activation fragment and group scale directly inside
-            // `gemm_tile_s8_half` instead of holding `a[MI][4]` + `groups[MI][2]`
-            // (64 live registers) across the half.
-#pragma unroll
-            for (int h = 0; h < 2; ++h)
-                gemm_tile_s8_half<Shape, ENTRIES, true>(acc[0][0], wa, raw_a[0], coefficients_a, 0, h, nullptr, nullptr,
-                                                        nullptr, live_tiles, base, staged_groups, wm);
+        if constexpr (Shape::STAGES == 1) {
+            load(0, kb);
+            __syncthreads();
         } else {
+            seismic_cp_async_wait<Shape::STAGES - 2>();
+            __syncthreads();
+            const u64 next = kb + Shape::STAGES - 1;
+            if (next < kblocks)
+                load((int)(next % Shape::STAGES), next);
+            seismic_cp_async_commit();
+        }
+        if (active) {
+            const int stage = Shape::STAGES == 1 ? 0 : (int)(kb % Shape::STAGES);
+            const u8 *base = weights.stage(stage);
+            weights.decode(stage, kb, warp, wn * NJ * 16);
+            typename WA::Raw raw_a[NJ];
+            typename WB::Raw raw_b[NJ];
 #pragma unroll
-            for (int h = 0; h < 2; ++h) {
-                // Activation fragments and (d, d * sum q) of half h's 32-code group.
-                u32 a[MI][4];
-                float2 groups[MI][2];
+            for (int j = 0; j < NJ; ++j) {
+                const int tile_local = wn * NJ + j;
+                const u64 tile = tile0 + tile_local;
+                raw_a[j] = gemm_raw<ENTRIES>(wa, weights.codes(stage, 0, tile_local), tile, kbegin + kb, lane);
+                if constexpr (PAIR)
+                    raw_b[j] = gemm_raw<ENTRIES>(wb, weights.codes(stage, 1, tile_local), tile, kbegin + kb, lane);
+            }
+            const float2 *staged_groups = reinterpret_cast<const float2 *>(base + Shape::BM * PITCH);
+            constexpr bool K64_FOLD = Rows::group64() && s8_group64<true, WA, WB>();
+            constexpr bool STREAM_A =
+                (NJ == 1 && !PAIR && (WA::DENSE || WA::GROUP >= 32 || staged_multiplier<WA, true>()));
+            if constexpr (K64_FOLD) {
 #pragma unroll
-                for (int mi = 0; mi < MI; ++mi) {
-                    if (mi > 0 && (u32)mi >= live_tiles)
-                        continue;
-                    const u32 row = wm * (MI * 16) + mi * 16;
-                    seismic_ldmatrix_x4(a[mi], base + (row + lane % 16) * PITCH + h * 32 + (lane / 16) * 16);
-                    groups[mi][0] = staged_groups[(row + g) * 2 + h];
-                    groups[mi][1] = staged_groups[(row + g + 8) * 2 + h];
-                }
-                float sums[2][MI][2];
-                if constexpr (gemm_s8_group_sums<WA>() || gemm_s8_group_sums<WB>())
-                    gemm_s8_sums_half<Shape, ENTRIES>(sums, a, groups, live_tiles);
+                for (int j = 0; j < NJ; ++j)
+                    gemm_tile_s8_k64<Shape, ENTRIES, PAIR>(acc[0][j], acc[1][j], wa, raw_a[j], coefficients_a, wb,
+                                                           raw_b[j], coefficients_b, j, base, staged_groups, wm,
+                                                           live_tiles);
+            } else if constexpr (STREAM_A) {
+                // Single-stream NJ==1 tile (e.g. LargeGemm BM=128 MI=8): stream
+                // each `mi` activation fragment and group scale directly inside
+                // `gemm_tile_s8_half` instead of holding `a[MI][4]` + `groups[MI][2]`
+                // (64 live registers) across the half.
 #pragma unroll
-                for (int j = 0; j < NJ; ++j) {
-                    gemm_tile_s8_half<Shape, ENTRIES, false>(acc[0][j], wa, raw_a[j], coefficients_a, j, h, a, groups,
-                                                             sums, live_tiles);
-                    if constexpr (PAIR)
-                        gemm_tile_s8_half<Shape, ENTRIES, false>(acc[1][j], wb, raw_b[j], coefficients_b, j, h, a,
+                for (int h = 0; h < 2; ++h)
+                    gemm_tile_s8_half<Shape, ENTRIES, true>(acc[0][0], wa, raw_a[0], coefficients_a, 0, h, nullptr,
+                                                            nullptr, nullptr, live_tiles, base, staged_groups, wm);
+            } else {
+#pragma unroll
+                for (int h = 0; h < 2; ++h) {
+                    // Activation fragments and (d, d * sum q) of half h's 32-code group.
+                    u32 a[MI][4];
+                    float2 groups[MI][2];
+#pragma unroll
+                    for (int mi = 0; mi < MI; ++mi) {
+                        if (mi > 0 && (u32)mi >= live_tiles)
+                            continue;
+                        const u32 row = wm * (MI * 16) + mi * 16;
+                        seismic_ldmatrix_x4(a[mi], base + (row + lane % 16) * PITCH + h * 32 + (lane / 16) * 16);
+                        groups[mi][0] = staged_groups[(row + g) * 2 + h];
+                        groups[mi][1] = staged_groups[(row + g + 8) * 2 + h];
+                    }
+                    float sums[2][MI][2];
+                    if constexpr (gemm_s8_group_sums<WA>() || gemm_s8_group_sums<WB>())
+                        gemm_s8_sums_half<Shape, ENTRIES>(sums, a, groups, live_tiles);
+#pragma unroll
+                    for (int j = 0; j < NJ; ++j) {
+                        gemm_tile_s8_half<Shape, ENTRIES, false>(acc[0][j], wa, raw_a[j], coefficients_a, j, h, a,
                                                                  groups, sums, live_tiles);
+                        if constexpr (PAIR)
+                            gemm_tile_s8_half<Shape, ENTRIES, false>(acc[1][j], wb, raw_b[j], coefficients_b, j, h, a,
+                                                                     groups, sums, live_tiles);
+                    }
                 }
             }
+        }
+        if constexpr (Shape::STAGES == 1) {
+            if (kb + 1 < kblocks)
+                __syncthreads();
         }
     }
     seismic_cp_async_wait<0>();

@@ -226,7 +226,7 @@ __host__ __device__ constexpr int routed_experts_expand_min_blocks() {
 }
 #undef WRITTEN_GRID_LAUNCH_BOUNDS
 #define WRITTEN_GRID_LAUNCH_BOUNDS(...)                                                                    \
-    __launch_bounds__(256, routed_experts_expand_min_blocks<__VA_ARGS__>())
+    __launch_bounds__(256, (routed_experts_expand_min_blocks<__VA_ARGS__>()))
 #endif
 
 #ifdef SEISMIC_FORMING_ROUTED_EXPERTS_EXPAND
@@ -378,7 +378,7 @@ __host__ __device__ constexpr int routed_experts_down_min_blocks() {
 }
 #undef WRITTEN_GRID_LAUNCH_BOUNDS
 #define WRITTEN_GRID_LAUNCH_BOUNDS(...)                                                                    \
-    __launch_bounds__(256, routed_experts_down_min_blocks<__VA_ARGS__>())
+    __launch_bounds__(256, (routed_experts_down_min_blocks<__VA_ARGS__>()))
 #endif
 
 #ifdef SEISMIC_FORMING_ROUTED_EXPERTS_DOWN

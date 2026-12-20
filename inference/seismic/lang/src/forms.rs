@@ -1165,8 +1165,8 @@ mod tests {
         for backend in BackendName::ALL {
             for info in registry::representations() {
                 let mut expected = main::admitted(backend, info.id);
-                if let (BackendName::Cuda, Some(forms)) = (backend, &mut expected) {
-                    // `INT8_SHARED`, main's last CUDA form.
+                if let (BackendName::Cuda | BackendName::Hip, Some(forms)) = (backend, &mut expected) {
+                    // `INT8_SHARED`, main's last CUDA/HIP form.
                     forms.pop();
                 }
                 assert_eq!(values(backend, info.id).map(<[u32]>::to_vec), expected, "{} {}", backend.as_str(), info.name);

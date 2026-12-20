@@ -115,8 +115,8 @@ fn read_f32(tensor: &seismic::Tensor) -> Vec<f32> {
 /// CUDA, else Metal, then the CPU; a requested backend (Vulkan among them)
 /// alone ([`seismic_native_tests::first_and_cpu`]).
 fn devices() -> Vec<seismic::Device> {
-    use seismic::BackendName::{Cpu, Cuda, Metal, Vulkan};
-    seismic_native_tests::first_and_cpu(&[Cuda, Metal], &[Cuda, Metal, Vulkan, Cpu])
+    use seismic::BackendName::{Cpu, Cuda, Hip, Metal, Vulkan};
+    seismic_native_tests::first_and_cpu(&[Cuda, Hip, Metal], &[Cuda, Hip, Metal, Vulkan, Cpu])
 }
 
 fn is_cpu(device: &seismic::Device) -> bool {

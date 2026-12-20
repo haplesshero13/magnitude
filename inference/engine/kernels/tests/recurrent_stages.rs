@@ -1355,7 +1355,7 @@ fn model(case: &Case, native: Native) -> Modelled {
     let trace = case.trace();
     let (piece, f16, chunks_after) = match native {
         Native::Chunk(BackendName::Metal) => (METAL_CHUNK_PIECE, true, false),
-        Native::Chunk(BackendName::Cuda) => (CUDA_CHUNK_PIECE, true, false),
+        Native::Chunk(BackendName::Cuda | BackendName::Hip) => (CUDA_CHUNK_PIECE, true, false),
         Native::ChunkWy(BackendName::Vulkan) => (VULKAN_CHUNK_PIECE, true, false),
         _ => (0, false, false),
     };
@@ -3092,7 +3092,7 @@ fn step_timing_at_decode_shapes() {
             })
             .collect()
     };
-    let backends = [BackendName::Metal, BackendName::Cuda, BackendName::Vulkan];
+    let backends = [BackendName::Metal, BackendName::Cuda, BackendName::Hip, BackendName::Vulkan];
     for device in seismic_native_tests::devices(&backends) {
         let charges = seismic::Charges::tally(&device);
         let backend = device.backend();
@@ -3101,7 +3101,7 @@ fn step_timing_at_decode_shapes() {
                 .into_iter()
                 .map(|rows| (format!("ROWS {rows}"), statics(geometry).with_param("ROWS", rows)))
                 .collect(),
-            BackendName::Cuda => cuda_mappings(geometry),
+            BackendName::Cuda | BackendName::Hip => cuda_mappings(geometry),
             BackendName::Vulkan => [(2u64, 4u64), (4, 4), (2, 8), (4, 8)]
                 .into_iter()
                 .map(|(rows, warps)| {
@@ -3133,7 +3133,7 @@ fn step_timing_at_decode_shapes() {
                 );
             }
         }
-        if backend != BackendName::Cuda {
+        if !matches!(backend, BackendName::Cuda | BackendName::Hip) {
             continue;
         }
         let kimi = kda(3, 0);

@@ -122,6 +122,7 @@ fn specialization(native: &NativeImplementation) -> NativeSpecialization {
 /// declaration states, and only what the condition's bounds cannot decide
 /// (a remainder, a joint condition) is left to the default's walk.
 fn statics(native: &NativeImplementation) -> Option<NativeSpecialization> {
+    let bound = native.at_device(&seismic_lang::device::BackendFloor(native.backend));
     let range = (VALUES[0], VALUES[VALUES.len() - 1]);
     let mut state = 0x9e37_79b9_7f4a_7c15u64;
     'draw: for _ in 0..20_000 {
@@ -130,7 +131,7 @@ fn statics(native: &NativeImplementation) -> Option<NativeSpecialization> {
             let admitted = VALUES
                 .into_iter()
                 .filter(|&value| {
-                    native.may_admit(&|dimension| {
+                    bound.may_admit(&|dimension| {
                         if dimension == name.as_str() {
                             Some((value, value))
                         } else {
@@ -433,7 +434,7 @@ fn kernel_sources_render_their_named_constants_in_one_pass() {
                         ));
                         1
                     }
-                    Dialect::Metal(_) | Dialect::Cuda(_) => {
+                    Dialect::Metal(_) | Dialect::Cuda(_) | Dialect::Hip(_) => {
                         let variants = (0..native.launches.len())
                             .map(|ordinal| {
                                 vec![super::plan::LaunchVariant {

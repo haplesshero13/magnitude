@@ -2598,7 +2598,7 @@ fn read_bf16(tensor: &seismic::Tensor) -> Vec<f32> {
 /// Mapping parameters of the decode entries on the device's backend.
 fn decode_mappings(device: &seismic::Device) -> Vec<Vec<(&'static str, u64)>> {
     match device.backend() {
-        seismic::BackendName::Cuda => vec![
+        seismic::BackendName::Cuda | seismic::BackendName::Hip => vec![
             vec![("TPW", 1), ("KSPLIT", 1)],
             vec![("TPW", 2), ("KSPLIT", 1)],
             vec![("TPW", 1), ("KSPLIT", 2)],
@@ -4800,7 +4800,7 @@ fn grouped_forms(device: &seismic::Device) -> Vec<[GroupedForm; 2]> {
                 forms
             })
             .collect(),
-        seismic::BackendName::Cuda | seismic::BackendName::Cpu => {
+        seismic::BackendName::Cuda | seismic::BackendName::Hip | seismic::BackendName::Cpu => {
             vec![[form(&[("INT8", 1)], true), form(&[("INT8", 1)], true)]]
         }
         seismic::BackendName::Vulkan => Vec::new(),

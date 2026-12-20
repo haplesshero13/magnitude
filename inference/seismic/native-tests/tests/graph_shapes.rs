@@ -107,7 +107,7 @@ fn a_chains_places_replay_their_shapes_graphs_bit_for_bit() {
         match backend {
             // A graph per place, recorded by the first chain, its places in
             // flight together, and updated to each chain's storage.
-            BackendName::Cuda => {
+            BackendName::Cuda | BackendName::Hip => {
                 assert_eq!(created, replayed(0, 0), "{backend:?}: a slot records nothing");
                 assert_eq!(counts[0], replayed(places, places), "{backend:?}: the first chain");
                 assert_eq!(counts[1..], [replayed(0, places); 2], "{backend:?}: every later chain records nothing");
@@ -305,7 +305,7 @@ fn interleaved_classes_slots_and_places_record_each_shape_once() {
         let first = match backend {
             // The layout's graph for each of the chain's runs in flight at
             // once, which the decode steps reuse.
-            BackendName::Cuda => PLACES as u64,
+            BackendName::Cuda | BackendName::Hip => PLACES as u64,
             // A plan's graph per class.
             BackendName::Vulkan => classes.len() as u64,
             BackendName::Metal | BackendName::Cpu => 0,
@@ -374,7 +374,7 @@ fn a_layouts_classes_making_different_launches_replay_one_graph() {
             }
         }
         let served = device.graph_replays().since(served);
-        if backend == BackendName::Cuda {
+        if matches!(backend, BackendName::Cuda | BackendName::Hip) {
             // One graph of the layout, both launches its nodes, recorded at
             // its first use and serving every class, slot and round after.
             assert_eq!(created.recorded, 0, "{backend:?}: a slot records nothing");
@@ -456,7 +456,7 @@ fn mixed_same_layout_direct_graphed_direct_chain_reuses_cleanly() {
         )
         .unwrap();
 
-        if backend == BackendName::Cuda {
+        if matches!(backend, BackendName::Cuda | BackendName::Hip) {
             let census = family.census();
             assert_eq!(census.layouts, 1, "{backend:?}: only the graphed layout counts");
             assert_eq!(census.launches[0].graphs, 1, "{backend:?}: decode launch has 1 graphed run");
@@ -534,7 +534,7 @@ fn mixed_same_layout_direct_graphed_direct_chain_reuses_cleanly() {
             assert_eq!(read_f32(&dst), expected, "{backend:?}: round {round} direct -> graphed -> direct");
         }
         let served = device.graph_replays().since(served_before);
-        if backend == BackendName::Cuda {
+        if matches!(backend, BackendName::Cuda | BackendName::Hip) {
             assert_eq!(after_decode.recorded, 1, "{backend:?}: record_decode recorded exactly the 1 graphed layout");
             assert_eq!(served.recorded, 0, "{backend:?}: direct runs recorded 0 graphs during replay");
         }
@@ -551,7 +551,9 @@ fn the_device_states_its_graph_cost() {
         let cost = device.graph_cost();
         eprintln!("graph cost {:?}: {cost:?}", device.backend());
         match device.backend() {
-            BackendName::Cuda => assert!(matches!(cost, seismic::GraphCost::Pooled { .. }), "{cost:?}"),
+            BackendName::Cuda | BackendName::Hip => {
+                assert!(matches!(cost, seismic::GraphCost::Pooled { .. }), "{cost:?}")
+            }
             BackendName::Vulkan => assert!(matches!(cost, seismic::GraphCost::Chunked { .. }), "{cost:?}"),
             BackendName::Metal | BackendName::Cpu => assert_eq!(cost, seismic::GraphCost::None),
         }
@@ -614,7 +616,7 @@ fn family_mixes_graphed_decode_and_launched_prefill_on_one_layout() {
             assert_eq!(read_f32(&outputs.exported(sum).unwrap()), [expected], "{backend:?}: N={n}");
         }
         let served = device.graph_replays().since(before);
-        if backend == BackendName::Cuda {
+        if matches!(backend, BackendName::Cuda | BackendName::Hip) {
             assert_eq!(family.graphs().pinned.graphs, 1, "decode graph remains pinned");
             assert_eq!(family.graphs().pinned.launches, 1, "graphed layout is not bloated by direct prefill launch");
             assert_eq!(family.graphs().union, family.graphs().pinned, "direct prefill adds zero graph budget");
@@ -653,7 +655,7 @@ fn mirrored_upload_graph_census_fits_family_budget_and_replays_exact_bytes() {
         graph.export(&out).unwrap();
         let plan = graph.seal().unwrap();
         let family = NativeGraphFamily::new(&[plan.clone()], 1).unwrap();
-        if backend == BackendName::Cuda {
+        if matches!(backend, BackendName::Cuda | BackendName::Hip) {
             let expected_launches = 1 + u64::from(family.mirrors_upload());
             assert_eq!(family.graphs().pinned.graphs, 1);
             assert_eq!(family.graphs().pinned.launches, expected_launches);

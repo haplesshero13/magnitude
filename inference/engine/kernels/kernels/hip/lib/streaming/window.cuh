@@ -461,11 +461,12 @@ template <class B> __device__ __forceinline__ Span span_of(const Window<B> &wind
 struct Held {
     static constexpr u32 WORDS = (SEISMIC_CONST_WINDOW_BYTES / 16u + SEISMIC_CONST_WINDOW_THREADS - 1u) /
                                  SEISMIC_CONST_WINDOW_THREADS;
-    template <u32 UNIT> __host__ __device__ static constexpr u32 units() {
-        return (SEISMIC_CONST_WINDOW_BYTES / UNIT + SEISMIC_CONST_WINDOW_THREADS - 1u) / SEISMIC_CONST_WINDOW_THREADS;
-    }
-    static_assert(units<1>() <= 16u * WORDS && units<2>() * 2u <= 16u * WORDS && units<4>() * 4u <= 16u * WORDS &&
-                      units<8>() * 8u <= 16u * WORDS && units<16>() * 16u <= 16u * WORDS,
+    template <u32 UNIT>
+    static constexpr u32 UNITS =
+        (SEISMIC_CONST_WINDOW_BYTES / UNIT + SEISMIC_CONST_WINDOW_THREADS - 1u) / SEISMIC_CONST_WINDOW_THREADS;
+    template <u32 UNIT> __host__ __device__ static constexpr u32 units() { return UNITS<UNIT>; }
+    static_assert(UNITS<1> <= 16u * WORDS && UNITS<2> * 2u <= 16u * WORDS && UNITS<4> * 4u <= 16u * WORDS &&
+                      UNITS<8> * 8u <= 16u * WORDS && UNITS<16> * 16u <= 16u * WORDS,
                   "every unit's share fits the held words");
     uint4 words[WORDS];
 

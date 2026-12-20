@@ -4776,7 +4776,7 @@ fn native_grouped_rows(
             .into_iter()
             .chain([("WB", 0)])
             .fold(statics, |s, (name, value)| s.with_static(name, value as u64)),
-        BackendName::Cuda | BackendName::Vulkan => {
+        BackendName::Cuda | BackendName::Hip | BackendName::Vulkan => {
             shape.into_iter().fold(statics, |s, (name, value)| s.with_static(name, value as u64))
         }
     };

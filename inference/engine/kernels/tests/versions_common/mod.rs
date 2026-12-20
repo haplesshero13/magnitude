@@ -88,8 +88,8 @@ pub fn bf16_round(value: f32) -> f32 {
 /// Every backend the host has, or a requested one alone
 /// ([`seismic_native_tests::devices`]).
 pub fn devices() -> Vec<Device> {
-    use BackendName::{Cpu, Cuda, Metal, Vulkan};
-    seismic_native_tests::devices(&[Metal, Cuda, Vulkan, Cpu])
+    use BackendName::{Cpu, Cuda, Hip, Metal, Vulkan};
+    seismic_native_tests::devices(&[Metal, Cuda, Hip, Vulkan, Cpu])
 }
 
 /// Every backend this host can open whose declaration offers `entry` at its

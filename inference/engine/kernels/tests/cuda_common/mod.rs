@@ -13,7 +13,7 @@ use seismic_lang::registry::bf16_round;
 /// form a test prepares again, for another row count, mode or mapping, or
 /// that an earlier run formed, is loaded, not compiled.
 pub fn cuda() -> Option<Device> {
-    seismic_native_tests::devices(&[BackendName::Cuda]).into_iter().next()
+    seismic_native_tests::devices(&[BackendName::Cuda, BackendName::Hip]).into_iter().next()
 }
 
 #[path = "../gguf_formats/mod.rs"]

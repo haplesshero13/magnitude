@@ -647,17 +647,17 @@ native gated_delta_chunk for cuda from "cuda/gated_delta_chunk.cu":
 
 native gated_delta_chunk for hip from "hip/gated_delta_chunk.hip":
     static (NK, NV, W, C)
-    where W % 32 == 0 and W <= 256 and W % ROWS == 0 and NV % NK == 0 and NV / NK <= 8 and NV % 4 == 0 and 3 * (96 * W + 32 * ROWS + 1680) + ROWS / 16 * 16 * 17 * 4 <= device.shared_bytes_per_group
+    where W % 32 == 0 and W <= 256 and W % ROWS == 0 and NV % NK == 0 and NV / NK <= 8 and NV % 4 == 0 and (96 * W + 32 * ROWS + 1680) + ROWS / 16 * 16 * 17 * 4 <= device.shared_bytes_per_group
     scratch pieces bytes ((ceil_div(M, CUDA_CHUNK_PIECE) + B) * (NK * 96 * W + NV * (32 * W + 1168)))
     scratch mixed bytes (M * NV * W * 4)
     launch gated_delta_chunk_prepare:
         threadgroups (ceil_div(M, CUDA_CHUNK_PIECE) + B, NK, 1)
         threads_per_threadgroup (256, 1, 1)
     launch gated_delta_chunk_scan:
-        params (ROWS in [32, 64, 128] default greatest where W % ROWS == 0 and 3 * (96 * W + 32 * ROWS + 1680) + ROWS / 16 * 16 * 17 * 4 <= device.shared_bytes_per_group and (NV * (W / ROWS) >= device.units or ROWS == 32))
+        params (ROWS in [32, 64, 128] default greatest where W % ROWS == 0 and (96 * W + 32 * ROWS + 1680) + ROWS / 16 * 16 * 17 * 4 <= device.shared_bytes_per_group and (NV * (W / ROWS) >= device.units or ROWS == 32))
         threadgroups (W / ROWS, NV, B)
         threads_per_threadgroup (2 * ROWS, 1, 1)
-        shared_bytes (3 * (96 * W + 32 * ROWS + 1680) + ROWS / 16 * 16 * 17 * 4)
+        shared_bytes ((96 * W + 32 * ROWS + 1680) + ROWS / 16 * 16 * 17 * 4)
     launch gated_delta_chunk_gate:
         threadgroups (M, 1, 1)
         threads_per_threadgroup (256, 1, 1)
@@ -937,17 +937,17 @@ native kimi_delta_chunk for cuda from "cuda/kimi_delta_chunk.cu":
 
 native kimi_delta_chunk for hip from "hip/kimi_delta_chunk.hip":
     static (NK, NV, W, C)
-    where W % 32 == 0 and W <= 128 and W % ROWS == 0 and NV % NK == 0 and NV / NK <= 8 and NV % 4 == 0 and 3 * (164 * W + 32 * ROWS + 1536) + ROWS / 16 * 16 * 17 * 4 <= device.shared_bytes_per_group
+    where W % 32 == 0 and W <= 128 and W % ROWS == 0 and NV % NK == 0 and NV / NK <= 8 and NV % 4 == 0 and (164 * W + 32 * ROWS + 1536) + ROWS / 16 * 16 * 17 * 4 <= device.shared_bytes_per_group
     scratch pieces bytes ((ceil_div(M, CUDA_CHUNK_PIECE) + B) * NV * (196 * W + 1024))
     scratch mixed bytes (M * NV * W * 4)
     launch kimi_delta_chunk_prepare:
         threadgroups (ceil_div(M, CUDA_CHUNK_PIECE) + B, NK, 1)
         threads_per_threadgroup (256, 1, 1)
     launch kimi_delta_chunk_scan:
-        params (ROWS in [32, 64, 128] default greatest where W % ROWS == 0 and 3 * (164 * W + 32 * ROWS + 1536) + ROWS / 16 * 16 * 17 * 4 <= device.shared_bytes_per_group and (2 * NV * (W / ROWS) >= device.units or ROWS == 32))
+        params (ROWS in [32, 64, 128] default greatest where W % ROWS == 0 and (164 * W + 32 * ROWS + 1536) + ROWS / 16 * 16 * 17 * 4 <= device.shared_bytes_per_group and (2 * NV * (W / ROWS) >= device.units or ROWS == 32))
         threadgroups (W / ROWS, NV, B)
         threads_per_threadgroup (2 * ROWS, 1, 1)
-        shared_bytes (3 * (164 * W + 32 * ROWS + 1536) + ROWS / 16 * 16 * 17 * 4)
+        shared_bytes ((164 * W + 32 * ROWS + 1536) + ROWS / 16 * 16 * 17 * 4)
     launch kimi_delta_chunk_gate:
         threadgroups (M, 1, 1)
         threads_per_threadgroup (256, 1, 1)
@@ -1378,17 +1378,17 @@ native delta_product_chunk for cuda from "cuda/delta_product_chunk.cu":
 
 native delta_product_chunk for hip from "hip/delta_product_chunk.hip":
     static (NK, NV, DK, DV, P, C)
-    where DK % 32 == 0 and DK <= 256 and DV % 32 == 0 and DV <= 256 and DV % ROWS == 0 and NV % NK == 0 and NV / NK <= 8 and NV % 4 == 0 and P >= 1 and P <= 4 and 3 * (96 * DK + 32 * ROWS + 1680) + ROWS / 16 * 16 * 17 * 4 <= device.shared_bytes_per_group
+    where DK % 32 == 0 and DK <= 256 and DV % 32 == 0 and DV <= 256 and DV % ROWS == 0 and NV % NK == 0 and NV / NK <= 8 and NV % 4 == 0 and P >= 1 and P <= 4 and (96 * DK + 32 * ROWS + 1680) + ROWS / 16 * 16 * 17 * 4 <= device.shared_bytes_per_group
     scratch pieces bytes ((ceil_div(M, 16 / P) + B) * (NK * 96 * DK + NV * (64 * DV + 2304)))
     scratch mixed bytes (M * NV * DV * 4)
     launch delta_product_chunk_prepare:
         threadgroups (ceil_div(M, 16 / P) + B, NK, 1)
         threads_per_threadgroup (256, 1, 1)
     launch delta_product_chunk_scan:
-        params (ROWS in [32, 64] default greatest where DV % ROWS == 0 and 3 * (96 * DK + 32 * ROWS + 1680) + ROWS / 16 * 16 * 17 * 4 <= device.shared_bytes_per_group)
+        params (ROWS in [32, 64] default greatest where DV % ROWS == 0 and (96 * DK + 32 * ROWS + 1680) + ROWS / 16 * 16 * 17 * 4 <= device.shared_bytes_per_group)
         threadgroups (DV / ROWS, NV, B)
         threads_per_threadgroup (2 * ROWS, 1, 1)
-        shared_bytes (3 * (96 * DK + 32 * ROWS + 1680) + ROWS / 16 * 16 * 17 * 4)
+        shared_bytes ((96 * DK + 32 * ROWS + 1680) + ROWS / 16 * 16 * 17 * 4)
     launch delta_product_chunk_gate:
         threadgroups (M, 1, 1)
         threads_per_threadgroup (256, 1, 1)

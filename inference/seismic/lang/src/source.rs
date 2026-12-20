@@ -708,7 +708,7 @@ mod tests {
         );
         let Expanded {
             source, includes, ..
-        } = expand_includes(&asset, "h", &[root.clone()], &[]).unwrap();
+        } = expand_includes(&asset, "h", None, &[root.clone()], &[]).unwrap();
         assert_eq!(
             source,
             "#line 1 \"common/a.h\"\n#line 1 \"common/b.h\"\nB\n#line 2 \"common/a.h\"\nA\n#line 2 \"kernel.metal\"\n\nBODY\n"
@@ -728,7 +728,8 @@ mod tests {
         std::fs::write(root.join("shared/protocol.hpp"), "PROTOCOL\n").unwrap();
         let shared = asset(&root, "#include \"../shared/protocol.hpp\"\nBODY\n");
         for extension in ["h", "cuh", "glsl"] {
-            let Expanded { source, .. } = expand_includes(&shared, extension, &[root.clone()], &[]).unwrap();
+            let Expanded { source, .. } =
+                expand_includes(&shared, extension, None, &[root.clone()], &[]).unwrap();
             assert_eq!(
                 source,
                 "#line 1 \"../shared/protocol.hpp\"\nPROTOCOL\n#line 2 \"kernel.metal\"\nBODY\n",
@@ -737,7 +738,7 @@ mod tests {
         }
         // Seismic's library stays per backend.
         let library = asset(&root, "#include <seismic/element.hpp>\n");
-        match expand_includes(&library, "h", &[root.clone()], &[]) {
+        match expand_includes(&library, "h", None, &[root.clone()], &[]) {
             Err(LoadError::NativeInclude(error)) => assert_eq!(error.reason, NativeIncludeReason::Extension),
             other => panic!("unexpected {other:?}"),
         }
@@ -757,7 +758,7 @@ mod tests {
         let asset = asset(&root, "#include \"attention/softmax.h\"\nBODY\n");
         let Expanded {
             source, includes, ..
-        } = expand_includes(&asset, "h", &[root.clone()], &[]).unwrap();
+        } = expand_includes(&asset, "h", None, &[root.clone()], &[]).unwrap();
         assert_eq!(
             source,
             "#line 1 \"attention/softmax.h\"\n#line 1 \"common/element.h\"\nELEMENT\n#line 2 \"attention/softmax.h\"\nSOFTMAX\n#line 2 \"kernel.metal\"\nBODY\n"
@@ -785,7 +786,7 @@ mod tests {
         };
         let Expanded {
             source, includes, ..
-        } = expand_includes(&asset, "glsl", &[root.clone()], &[]).unwrap();
+        } = expand_includes(&asset, "glsl", None, &[root.clone()], &[]).unwrap();
         assert_eq!(
             source,
             "#line 1 \"common/reduce.glsl\"\nfloat reduce_sum(float x) { return x; }\n#line 2 \"kernel.comp\"\nvoid kernel() {}\n"
@@ -795,7 +796,7 @@ mod tests {
             path: asset.path.clone(),
             text: "#include \"common/other.h\"\n".to_owned(),
         };
-        match expand_includes(&wrong, "glsl", &[root.clone()], &[]) {
+        match expand_includes(&wrong, "glsl", None, &[root.clone()], &[]) {
             Err(LoadError::NativeInclude(error)) => {
                 assert_eq!(error.reason, NativeIncludeReason::Extension)
             }
@@ -809,7 +810,8 @@ mod tests {
         let root = fixture("admit");
         std::fs::write(root.join("metal/outside_common.h"), "X\n").unwrap();
         let asset = asset(&root, "  #  include \"outside_common.h\"\n");
-        let Expanded { source, .. } = expand_includes(&asset, "h", &[root.clone()], &[]).unwrap();
+        let Expanded { source, .. } =
+            expand_includes(&asset, "h", None, &[root.clone()], &[]).unwrap();
         assert!(source.starts_with("#line 1 \"outside_common.h\"\nX\n"));
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -872,7 +874,7 @@ mod tests {
         ));
         for (text, reason) in cases {
             let asset = asset(&root, &format!("// header\n{text}"));
-            match expand_includes(&asset, "h", &[root.clone()], &[]) {
+            match expand_includes(&asset, "h", None, &[root.clone()], &[]) {
                 Err(LoadError::NativeInclude(error)) => {
                     assert_eq!(error.reason, reason, "{text}");
                     assert_eq!(error.line, 2);

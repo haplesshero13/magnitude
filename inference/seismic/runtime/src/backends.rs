@@ -934,7 +934,7 @@ impl OpenedKind {
                 let info = device.info();
                 format!(
                     "hip;arch {};units {};driver {}",
-                    info.gcn_arch_name, info.properties.units.get(), info.driver_version
+                    info.gcn_arch_name, info.properties.units.get(), info.driver_api
                 )
             }
             // A driver update changes the key (§7.5).

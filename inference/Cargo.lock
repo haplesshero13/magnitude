@@ -4391,6 +4391,7 @@ dependencies = [
  "libc",
  "seismic-cpu",
  "seismic-cuda",
+ "seismic-hip",
  "seismic-io",
  "seismic-lang",
  "seismic-memory",
@@ -4422,6 +4423,23 @@ dependencies = [
  "seismic-estimator",
  "seismic-ir",
  "seismic-lang",
+]
+
+[[package]]
+name = "seismic-hip"
+version = "0.1.0"
+dependencies = [
+ "libloading",
+ "magnitude-source-identity",
+ "seismic-compiler",
+ "seismic-estimator",
+ "seismic-ir",
+ "seismic-lang",
+ "seismic-memory",
+ "seismic-native-target",
+ "seismic-topology",
+ "sha2 0.11.0",
+ "tracing",
 ]
 
 [[package]]
@@ -4566,6 +4584,7 @@ dependencies = [
  "seismic-cpu",
  "seismic-cuda",
  "seismic-discovery",
+ "seismic-hip",
  "seismic-io",
  "seismic-ir",
  "seismic-lang",

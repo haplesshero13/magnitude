@@ -220,7 +220,7 @@ fn a_publication_ends_a_submission_after_its_call_and_waits_for_nothing() {
 /// without the other.
 #[test]
 fn a_park_pairs_with_a_call_that_parks() {
-    for device in seismic_native_tests::devices(&[BackendName::Cpu, BackendName::Metal, BackendName::Cuda, BackendName::Vulkan]) {
+    for device in seismic_native_tests::devices(&[BackendName::Cpu, BackendName::Metal, BackendName::Cuda, BackendName::Hip, BackendName::Vulkan]) {
         let kernel =
             scale_rows::native_for_device(&device, &NativeSpecialization::new().with_param("ROWS", 1))
                 .unwrap();

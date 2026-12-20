@@ -9,7 +9,7 @@ const STEP: Native = Native::Step(BackendName::Cuda);
 const CHUNK: Native = Native::Chunk(BackendName::Cuda);
 
 fn cuda() -> Option<Device> {
-    seismic_native_tests::devices(&[BackendName::Cuda]).into_iter().next()
+    seismic_native_tests::devices(&[BackendName::Cuda, BackendName::Hip]).into_iter().next()
 }
 
 #[test]
@@ -476,7 +476,7 @@ fn cuda_chunk_every_catalog_value_head_count_matches_the_host_model() {
 fn cuda_per_channel_entries(device: &Device) -> PerChannelEntries<'_> {
     PerChannelEntries {
         backend: "cuda",
-        kind: BackendName::Cuda,
+        kind: device.backend(),
         step: Box::new(move |case: &Case, activation| {
             case.cuda(device, activation, Mapping::Step(STEPS[0].0, STEPS[0].1))
         }),

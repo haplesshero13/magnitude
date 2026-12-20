@@ -81,7 +81,7 @@ __device__ __forceinline__ int routed_gate_up_routing_source(const int *step, un
 
 #ifdef SEISMIC_FORMING_ROUTED_GATE_UP_PART_CHOICE
 template <int TPW, int KSPLIT>
-__launch_bounds__(routed::DECODE_THREADS, routed::decode_min_blocks_tpw<1, TPW, packets::W0, packets::W1>())
+__launch_bounds__(routed::DECODE_THREADS, (routed::decode_min_blocks_tpw<1, TPW, packets::W0, packets::W1>()))
 __global__ void routed_gate_up_part_choice(SEISMIC_KERNEL_PARAMS) {
     ROUTED_GATE_UP_LATE_FAST_EXIT;
     ROUTED_GATE_UP_CHOICE_BODY
@@ -97,7 +97,7 @@ __global__ void routed_gate_up_part_stage(SEISMIC_KERNEL_PARAMS) {
 
 #ifdef SEISMIC_FORMING_ROUTED_GATE_UP_PART_GATHERED
 template <int GATHER_KSPLIT, int GATHER_TPW>
-__launch_bounds__(routed::DECODE_THREADS, routed::decode_min_blocks_tpw<1, GATHER_TPW, packets::W0, packets::W1>())
+__launch_bounds__(routed::DECODE_THREADS, (routed::decode_min_blocks_tpw<1, GATHER_TPW, packets::W0, packets::W1>()))
 __global__ void routed_gate_up_part_gathered(SEISMIC_KERNEL_PARAMS) {
     ROUTED_GATE_UP_LATE_FAST_EXIT;
     ROUTED_GATE_UP_GATHERED_BODY(1)
@@ -106,7 +106,7 @@ __global__ void routed_gate_up_part_gathered(SEISMIC_KERNEL_PARAMS) {
 
 #ifdef SEISMIC_FORMING_ROUTED_GATE_UP_PART_GATHERED8
 template <int GATHER_KSPLIT, int GATHER_TPW>
-__launch_bounds__(routed::DECODE_THREADS, routed::decode_min_blocks_tpw<1, GATHER_TPW, packets::W0, packets::W1>())
+__launch_bounds__(routed::DECODE_THREADS, (routed::decode_min_blocks_tpw<1, GATHER_TPW, packets::W0, packets::W1>()))
 __global__ void routed_gate_up_part_gathered8(SEISMIC_KERNEL_PARAMS) {
     ROUTED_GATE_UP_LATE_FAST_EXIT;
     ROUTED_GATE_UP_GATHERED_BODY(1)
@@ -115,7 +115,7 @@ __global__ void routed_gate_up_part_gathered8(SEISMIC_KERNEL_PARAMS) {
 
 #ifdef SEISMIC_FORMING_ROUTED_GATE_UP_PART_GATHERED16
 template <int GATHER_KSPLIT, int GATHER_TPW>
-__launch_bounds__(routed::DECODE_THREADS, routed::decode_min_blocks_tpw<routed::DECODE_BATCHES, GATHER_TPW, packets::W0, packets::W1>())
+__launch_bounds__(routed::DECODE_THREADS, (routed::decode_min_blocks_tpw<routed::DECODE_BATCHES, GATHER_TPW, packets::W0, packets::W1>()))
 __global__ void routed_gate_up_part_gathered16(SEISMIC_KERNEL_PARAMS) {
     ROUTED_GATE_UP_LATE_FAST_EXIT;
     ROUTED_GATE_UP_GATHERED_BODY(routed::DECODE_BATCHES)

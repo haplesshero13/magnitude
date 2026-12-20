@@ -159,7 +159,8 @@ pub fn has_unrun(
         seismic_topology::ExecutorSelector::Vulkan { .. } => false,
         seismic_topology::ExecutorSelector::HostCpu
         | seismic_topology::ExecutorSelector::Metal { .. }
-        | seismic_topology::ExecutorSelector::Cuda { .. } => false,
+        | seismic_topology::ExecutorSelector::Cuda { .. }
+        | seismic_topology::ExecutorSelector::Hip { .. } => false,
     }
 }
 

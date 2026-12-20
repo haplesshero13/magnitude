@@ -356,19 +356,15 @@ __device__ __forceinline__ void gemv_gathered_or_inblock(Shared &shared, const G
 // super-block of up to BM rows in `expert_grids`, while empty m16 tiles
 // in partial super-blocks are skipped by `live_tiles` inside `gemm_segment`
 // / `gemm_segment_s8`.
-template <u32 BM, int ROTATE = (BM == 128 ? 2 : 1), int STAGES = (BM >= 64 ? 2 : 3)>
+template <u32 BM, int ROTATE = (BM == 128 ? 2 : 1), int STAGES = 1>
 using RoutedShapeOf =
     projection::GemmShape<BM, 1, 8, STAGES, false, ROTATE>;
 
 template <u32 BM, bool S8, class WA, class WB = projection::NoWeight>
 __host__ __device__ constexpr int routed_stages() {
-    if constexpr (BM < 64u)
-        return 3;
-    else if constexpr (BM == 64u && S8 && element::Same<WB, projection::NoWeight>::value &&
-                       SEISMIC_DEVICE_SHARED_BYTES_PER_GROUP >= 98304) {
-        return RoutedShapeOf<64u, 1, 3>::template LAYOUT_BYTES<WA, WB, true, false, false> <= 49152 ? 3 : 2;
-    } else
-        return 2;
+    // HIP copies synchronously (no async pipeline overlap), so a single stage
+    // keeps every BM (32/64/128) and weight format within 64 KiB LDS.
+    return 1;
 }
 
 template <u32 BM, bool S8, class Operands, class WA, class WB = projection::NoWeight>

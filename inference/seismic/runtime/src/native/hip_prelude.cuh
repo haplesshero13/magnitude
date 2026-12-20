@@ -219,15 +219,30 @@ __device__ __forceinline__ int seismic_redux_max_s32(int value) {
 // Four-way byte dot products accumulated into `acc`: bytes of `a` and `b` in
 // little-endian order, signed (s8) or unsigned (u8).
 __device__ __forceinline__ int seismic_dp4a_s8(int a, int b, int acc) {
+#if defined(__GFX11__) || defined(__GFX12__)
+    return __builtin_amdgcn_sudot4(true, a, true, b, acc, false);
+#elif defined(__GFX9__) || defined(__GFX10__)
     return __builtin_amdgcn_sdot4(a, b, acc, false);
+#else
+    int sum = acc;
+    sum += (int)(signed char)((a >> 0) & 0xff) * (int)(signed char)((b >> 0) & 0xff);
+    sum += (int)(signed char)((a >> 8) & 0xff) * (int)(signed char)((b >> 8) & 0xff);
+    sum += (int)(signed char)((a >> 16) & 0xff) * (int)(signed char)((b >> 16) & 0xff);
+    sum += (int)(signed char)((a >> 24) & 0xff) * (int)(signed char)((b >> 24) & 0xff);
+    return sum;
+#endif
 }
 __device__ __forceinline__ int seismic_dp4a_u8s8(unsigned a, int b, int acc) {
+#if defined(__GFX11__) || defined(__GFX12__)
+    return __builtin_amdgcn_sudot4(false, (int)a, true, b, acc, false);
+#else
     int sum = acc;
     sum += (int)((a >> 0) & 0xffu) * (int)(signed char)((b >> 0) & 0xff);
     sum += (int)((a >> 8) & 0xffu) * (int)(signed char)((b >> 8) & 0xff);
     sum += (int)((a >> 16) & 0xffu) * (int)(signed char)((b >> 16) & 0xff);
     sum += (int)((a >> 24) & 0xffu) * (int)(signed char)((b >> 24) & 0xff);
     return sum;
+#endif
 }
 
 // ldmatrix equivalents over LDS for wave32 (lane l = 4g + t).

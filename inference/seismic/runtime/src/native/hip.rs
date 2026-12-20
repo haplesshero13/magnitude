@@ -797,18 +797,19 @@ fn shaped(
         launch_bound.push(mask);
     }
     extend_buffer_bindings(list, calls.clone(), &mut launch_bound, |_| {});
-    for stamp in keys.stamps(list, calls) {
-        launch_bound.extend([Arc::as_ptr(&stamp.stamps) as usize as u64, stamp.mark as u64]);
-    }
-    let mut word_bound = Vec::with_capacity(words.len() * 2);
-    for &(word, value) in words {
-        word_bound.extend([word.device_address(), u64::from(value)]);
-    }
-    Shaped {
-        key: keys.key(calls),
+    let stamps = keys.stamps(list, calls);
+    launch_bound.push(stamps.first().map_or(0, |stamp| hip_stamps(stamp).identity()));
+    let word_bound = words
+        .iter()
+        .flat_map(|&(word, value)| [word.identity(), word.device_address(), u64::from(value)])
+        .collect();
+    keys.shaped(
+        calls,
+        keys.form(calls).iter().copied(),
         launch_bound,
         word_bound,
-    }
+        Vec::new(),
+    )
 }
 
 fn collect_segment_deps(
@@ -816,9 +817,11 @@ fn collect_segment_deps(
     keys: &ReplayKeys<'_>,
     calls: &Range<usize>,
 ) -> Vec<WeakDep> {
-    let mut deps = Vec::new();
+    let mut deps: Vec<WeakDep> = Vec::new();
+    let mut seen_deps: std::collections::HashSet<usize> = std::collections::HashSet::new();
     let mut push_dep = |dep: WeakDep| {
-        if !deps.contains(&dep) {
+        let addr = dep.as_ptr() as *const () as usize;
+        if seen_deps.insert(addr) {
             deps.push(dep);
         }
     };
@@ -828,8 +831,18 @@ fn collect_segment_deps(
             push_dep(device_alloc.weak());
         }
     }
-    let mut dummy = Vec::new();
-    extend_buffer_bindings(list, calls.clone(), &mut dummy, push_dep);
+    if !list.collect_run_deps(calls.clone(), &mut push_dep) {
+        let mut scratch = Vec::new();
+        extend_buffer_bindings(list, calls.clone(), &mut scratch, &mut push_dep);
+    }
+    for stamp in keys.stamps(list, calls) {
+        push_dep(Arc::downgrade(&stamp.stamps) as WeakDep);
+    }
+    for boundary in held_boundaries(keys, calls) {
+        for operation in list.timelines(boundary) {
+            push_dep(Arc::downgrade(&operation.timeline) as WeakDep);
+        }
+    }
     deps
 }
 

@@ -226,6 +226,7 @@ mod tests {
             "auto",
             "metal",
             "cuda",
+            "hip",
             "cpu",
             "host-cpu",
             "metal:00000001000004a5",

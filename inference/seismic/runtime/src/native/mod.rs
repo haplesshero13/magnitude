@@ -1499,7 +1499,9 @@ fn specialized(
     specialization: NativeSpecialization,
     cpu: Option<&'static CpuNativeKernels>,
 ) -> Result<NativeSpecialization, Refusal> {
-    if implementation.launch_scoped() && !matches!(backend, BackendName::Metal | BackendName::Cuda) {
+    if implementation.launch_scoped()
+        && !matches!(backend, BackendName::Metal | BackendName::Cuda | BackendName::Hip)
+    {
         return Err(Refusal::LaunchScoped);
     }
     let specialization = implementation
@@ -2629,7 +2631,7 @@ impl NativePrepared {
                     let toolchain = format!(
                         "{};driver {}",
                         former.toolchain().identity().material,
-                        opened.info().driver_version
+                        opened.info().driver_api
                     );
                     (
                         NativeRoute::Hip {
@@ -3172,7 +3174,12 @@ impl NativePrepared {
                         let bound = groups.iter().product::<u64>();
                         groups = [bound.min(resident), 1, 1];
                     }
-                    let max_grid = opened.info().max_grid;
+                    let props = &opened.info().properties;
+                    let max_grid = [
+                        props.max_grid_x.get(),
+                        props.max_grid_y.get(),
+                        props.max_grid_z.get(),
+                    ];
                     if let Some(axis) = (0..3).find(|axis| groups[*axis] > max_grid[*axis]) {
                         return Err(limit(format!(
                             "launch `{}` requests {} blocks on axis {axis}; the device allows {}",
@@ -4313,7 +4320,15 @@ impl NativeQueue {
     /// transfers (`submit_fill_copies`), not compute shaders.
     fn on_compute(self, backend: seismic_lang::registry::BackendName) -> Self {
         match self {
-            Self::Fill if backend == seismic_lang::registry::BackendName::Cuda => Self::Fill,
+            Self::Fill
+                if matches!(
+                    backend,
+                    seismic_lang::registry::BackendName::Cuda
+                        | seismic_lang::registry::BackendName::Hip
+                ) =>
+            {
+                Self::Fill
+            }
             Self::Compute | Self::Fill => Self::Compute,
         }
     }

@@ -567,7 +567,7 @@ const _: () = assert!(seismic_lang::cpu::CPU_Q8_BYTES % 4 == 0, "a Q8 block is w
 pub fn operand_carry_row_tile(backend: BackendName) -> u64 {
     match backend {
         BackendName::Cpu => seismic_lang::cpu::CPU_Q8_ROWS,
-        BackendName::Metal | BackendName::Cuda | BackendName::Vulkan => 1,
+        BackendName::Metal | BackendName::Cuda | BackendName::Hip | BackendName::Vulkan => 1,
     }
 }
 
@@ -1367,7 +1367,7 @@ impl NodeLaunches {
     /// declared static launches (as a bitmask on CUDA, or a count elsewhere).
     pub fn default_for(backend: BackendName, static_launches: usize) -> Self {
         match backend {
-            BackendName::Cuda => {
+            BackendName::Cuda | BackendName::Hip => {
                 let mask = if static_launches >= 64 { u64::MAX } else { (1u64 << static_launches) - 1 };
                 Self::Mask(mask)
             }
@@ -1987,11 +1987,15 @@ fn recorded_census(
     upload_mirror: bool,
 ) -> GraphCensus {
     match backend {
-        BackendName::Cuda => {
+        BackendName::Cuda | BackendName::Hip => {
             let held_timelines = timelines
                 .iter()
                 .filter(|(position, _)| (1..nodes).contains(position))
-                .map(|&(_, node)| super::cuda::timeline_nodes(node))
+                .map(|&(_, node)| match backend {
+                    BackendName::Cuda => super::cuda::timeline_nodes(node),
+                    BackendName::Hip => super::hip::timeline_nodes(node),
+                    _ => unreachable!(),
+                })
                 .sum::<u64>();
             let held_marks = marks
                 .iter()
@@ -5608,13 +5612,13 @@ impl NativeGraphPlan {
             return GraphCensus::default();
         }
         match super::backend_name(&self.device.kind) {
-            BackendName::Cuda => {
+            backend @ (BackendName::Cuda | BackendName::Hip) => {
                 let launches = GraphCensus {
                     launches: form.iter().map(|word| u64::from(word.count_ones())).sum::<u64>(),
                     ..GraphCensus::default()
                 };
                 recorded_census(
-                    BackendName::Cuda,
+                    backend,
                     self.topology.nodes.len(),
                     launches,
                     &self.topology.timelines,
@@ -8199,9 +8203,12 @@ impl NativeGraphSequence {
         destination: &Arc<TensorInner>,
         bytes: u64,
     ) -> Result<(), CallError> {
-        if super::backend_name(&self.device.kind) != BackendName::Cuda {
+        if !matches!(
+            super::backend_name(&self.device.kind),
+            BackendName::Cuda | BackendName::Hip
+        ) {
             return Err(CallError::Execution(ExecutionError::SubmissionFailed(
-                "NativeGraphSequence::copy_device is only supported on CUDA".to_owned(),
+                "NativeGraphSequence::copy_device is only supported on CUDA and HIP".to_owned(),
             )));
         }
         if source.device().device_id() != self.device.device_id()

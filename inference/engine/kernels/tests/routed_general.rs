@@ -209,8 +209,8 @@ fn read_activation(tensor: &seismic::Tensor, dtype: DType) -> Vec<f32> {
 /// CUDA, else Metal, then the CPU; a requested backend (Vulkan among them)
 /// alone ([`seismic_native_tests::first_and_cpu`]).
 fn devices() -> Vec<seismic::Device> {
-    use seismic::BackendName::{Cpu, Cuda, Metal, Vulkan};
-    seismic_native_tests::first_and_cpu(&[Cuda, Metal], &[Cuda, Metal, Vulkan, Cpu])
+    use seismic::BackendName::{Cpu, Cuda, Hip, Metal, Vulkan};
+    seismic_native_tests::first_and_cpu(&[Cuda, Hip, Metal], &[Cuda, Hip, Metal, Vulkan, Cpu])
 }
 
 fn is_cpu(device: &seismic::Device) -> bool {
@@ -236,7 +236,7 @@ fn specialization(
 /// over the pool, `device.units`, so it has none).
 fn select_mappings(device: &seismic::Device) -> Vec<Vec<(&'static str, u64)>> {
     match device.backend() {
-        seismic::BackendName::Cuda | seismic::BackendName::Cpu => vec![vec![]],
+        seismic::BackendName::Cuda | seismic::BackendName::Hip | seismic::BackendName::Cpu => vec![vec![]],
         _ => vec![vec![("SIMDGROUPS", 8)], vec![("SIMDGROUPS", 2)]],
     }
 }
@@ -1683,7 +1683,7 @@ fn scatter_table(published: &[f32], inverse: &[i32], positions: usize, width: us
 /// The decode mappings of the expert entries on `device`.
 fn decode_mappings(device: &seismic::Device) -> Vec<Vec<(&'static str, u64)>> {
     match device.backend() {
-        seismic::BackendName::Cuda => {
+        seismic::BackendName::Cuda | seismic::BackendName::Hip => {
             vec![
                 vec![("TPW", 1), ("KSPLIT", 1)],
                 vec![("TPW", 2), ("KSPLIT", 2)],
@@ -1740,7 +1740,7 @@ fn down_mapping(
 /// The grouped mappings of the expert entries on `device`.
 fn grouped_mappings(device: &seismic::Device) -> Vec<Vec<(&'static str, u64)>> {
     match device.backend() {
-        seismic::BackendName::Cuda => vec![vec![]],
+        seismic::BackendName::Cuda | seismic::BackendName::Hip => vec![vec![]],
         seismic::BackendName::Cpu => vec![vec![("ROWS", 8)], vec![("ROWS", 2)]],
         seismic::BackendName::Vulkan => vec![
             vec![
@@ -1863,7 +1863,7 @@ fn grouped_forms(device: &seismic::Device) -> Vec<GroupedForm> {
                 forms
             })
             .collect(),
-        seismic::BackendName::Cuda | seismic::BackendName::Cpu => vec![form(&[("INT8", 1)], true)],
+        seismic::BackendName::Cuda | seismic::BackendName::Hip | seismic::BackendName::Cpu => vec![form(&[("INT8", 1)], true)],
         seismic::BackendName::Vulkan => Vec::new(),
     };
     std::iter::once(GroupedForm::default()).chain(forms).collect()
@@ -1896,7 +1896,7 @@ fn grouped_entry<E: seismic::Entry>(
             .any(|name| name == "T")
             .then_some(("T", TILE));
         let statics = statics.iter().copied().chain(rows).collect::<Vec<_>>();
-        let operand = (device.backend() == seismic::BackendName::Cuda).then_some(("OPERAND", 0));
+        let operand = matches!(device.backend(), seismic::BackendName::Cuda | seismic::BackendName::Hip).then_some(("OPERAND", 0));
         let params = configuration
             .mapping
             .iter()

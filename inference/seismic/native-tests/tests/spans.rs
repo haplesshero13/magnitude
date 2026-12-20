@@ -63,7 +63,7 @@ fn a_sampled_run_reads_the_device_time_between_its_marks() {
         for round in 0..2 {
             let (spans, sequence) = run(true, &mut slot);
             let spans = match (backend, spans.expect("sampled")) {
-                (BackendName::Cuda | BackendName::Vulkan, sampled) => sampled.unwrap().1,
+                (BackendName::Cuda | BackendName::Hip | BackendName::Vulkan, sampled) => sampled.unwrap().1,
                 (_, refused) => {
                     assert!(refused.is_err(), "{backend:?} times no span");
                     break;

@@ -44,6 +44,7 @@ __device__ __forceinline__ unsigned streaming_narrow_quotient(unsigned long long
 #define STREAMING_GROUP(index) streaming_group[index]
 #define STREAMING_GROUP_ADD(index, value) atomicAdd(&streaming_group[index], value)
 #define STREAMING_RECORDS const unsigned char *
+#define STREAMING_DEVICE_MIRROR 1
 
 using element::u32;
 using element::u64;

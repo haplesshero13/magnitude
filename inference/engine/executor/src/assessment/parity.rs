@@ -170,7 +170,7 @@ fn main_charge(base: &AssessmentMemoryCharge, backend: BackendName) -> Assessmen
     assert_eq!(demand.host, 0, "a resident load holds weights in host storage: {demand:?}");
     let weights = demand.checked_bytes().unwrap();
     let recorded_graph_bytes = match backend {
-        BackendName::Cuda | BackendName::Vulkan => 192 << 20,
+        BackendName::Cuda | BackendName::Hip | BackendName::Vulkan => 192 << 20,
         BackendName::Metal | BackendName::Cpu => 0,
     };
     let bounds = crate::AssessmentMemoryBounds { recorded_graph_bytes, recorded_graph_upload_bytes: 0, ..base.bounds };

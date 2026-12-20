@@ -390,7 +390,7 @@ impl Device {
         let memory_is_host = descriptor.memory_is_host();
         let prefers_direct_prefill = descriptor.prefers_direct_prefill();
         let luid = descriptor.luid;
-        let gcn_arch = descriptor.gcn_arch.clone();
+        let gcn_arch = descriptor.gcn_arch_name;
         let rocm_smi = (!memory_is_host)
             .then(|| crate::rocm_smi::RocmSmiDevice::open_pci(descriptor.pci))
             .flatten();

@@ -149,8 +149,9 @@ __device__ __forceinline__ void split_tiles(const float (&left)[4], const float 
     }
 }
 
-// Pieces in flight: the scan computes one while the next STAGES - 1 load.
-constexpr int STAGES = 3;
+// HIP copies synchronously in stage_piece, so a single stage fits 64 KiB LDS
+// (including KDA at W = 128 and GDN at W = 256) with better occupancy.
+constexpr int STAGES = 1;
 
 // Eight consecutive elements of E from F32, with 16-byte stores.
 template <class E>

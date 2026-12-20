@@ -98,6 +98,15 @@ impl HostStagedParticipantInfo {
         }
     }
 
+    /// Construct a HIP participant descriptor (stream/event synced).
+    pub fn hip(device_id: impl Into<String>) -> Self {
+        Self {
+            backend: BackendName::Hip,
+            device_id: device_id.into(),
+            uses_timeline_semaphore: false,
+        }
+    }
+
     /// Construct a Metal participant descriptor.
     pub fn metal(device_id: impl Into<String>) -> Self {
         Self {
@@ -121,6 +130,7 @@ impl HostStagedParticipantInfo {
         match backend {
             BackendName::Vulkan => Self::vulkan(device_id),
             BackendName::Cuda => Self::cuda(device_id),
+            BackendName::Hip => Self::hip(device_id),
             BackendName::Metal => Self::metal(device_id),
             BackendName::Cpu => Self::cpu(device_id),
         }

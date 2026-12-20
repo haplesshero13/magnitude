@@ -145,7 +145,7 @@ __device__ __forceinline__ void routed_expand_run_choice(Shared &shared, const P
 }
 
 template <int TPW, int KSPLIT>
-__launch_bounds__(routed::DECODE_THREADS, routed::decode_min_blocks<1, packets::W0, packets::W1, packets::W2, packets::W3>())
+__launch_bounds__(routed::DECODE_THREADS, (routed::decode_min_blocks<1, packets::W0, packets::W1, packets::W2, packets::W3>()))
 __global__ void routed_expand_choice(SEISMIC_KERNEL_PARAMS) {
     using Shape = routed::DecodeShape<TPW, KSPLIT>;
     using RoutedReaders = routed::DecodeReaders<packets::W0, packets::W1>;
@@ -233,7 +233,7 @@ __global__ void routed_expand_choice(SEISMIC_KERNEL_PARAMS) {
 
 #ifdef SEISMIC_FORMING_ROUTED_EXPAND_GATHERED
 template <int GATHER_KSPLIT, int GATHER_TPW>
-__launch_bounds__(routed::DECODE_THREADS, routed::decode_min_blocks<1, packets::W0, packets::W1, packets::W2, packets::W3>())
+__launch_bounds__(routed::DECODE_THREADS, (routed::decode_min_blocks<1, packets::W0, packets::W1, packets::W2, packets::W3>()))
 __global__ void routed_expand_gathered(SEISMIC_KERNEL_PARAMS) {
     ROUTED_EXPAND_GATHERED_BODY(1)
 }
@@ -241,7 +241,7 @@ __global__ void routed_expand_gathered(SEISMIC_KERNEL_PARAMS) {
 
 #ifdef SEISMIC_FORMING_ROUTED_EXPAND_GATHERED8
 template <int GATHER_KSPLIT, int GATHER_TPW>
-__launch_bounds__(routed::DECODE_THREADS, routed::decode_min_blocks<1, packets::W0, packets::W1, packets::W2, packets::W3>())
+__launch_bounds__(routed::DECODE_THREADS, (routed::decode_min_blocks<1, packets::W0, packets::W1, packets::W2, packets::W3>()))
 __global__ void routed_expand_gathered8(SEISMIC_KERNEL_PARAMS) {
     ROUTED_EXPAND_GATHERED_BODY(1)
 }
@@ -249,7 +249,7 @@ __global__ void routed_expand_gathered8(SEISMIC_KERNEL_PARAMS) {
 
 #ifdef SEISMIC_FORMING_ROUTED_EXPAND_GATHERED16
 template <int GATHER_KSPLIT, int GATHER_TPW>
-__launch_bounds__(routed::DECODE_THREADS, routed::decode_min_blocks<routed::DECODE_BATCHES, packets::W0, packets::W1, packets::W2, packets::W3>())
+__launch_bounds__(routed::DECODE_THREADS, (routed::decode_min_blocks<routed::DECODE_BATCHES, packets::W0, packets::W1, packets::W2, packets::W3>()))
 __global__ void routed_expand_gathered16(SEISMIC_KERNEL_PARAMS) {
     ROUTED_EXPAND_GATHERED_BODY(routed::DECODE_BATCHES)
 }

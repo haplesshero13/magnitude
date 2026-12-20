@@ -5165,13 +5165,18 @@ mod tests {
         };
 
         let mut tested_backends = 0usize;
-        for backend in [BackendName::Cpu, BackendName::Metal, BackendName::Cuda] {
+        for backend in [
+            BackendName::Cpu,
+            BackendName::Metal,
+            BackendName::Cuda,
+            BackendName::Hip,
+        ] {
             let Ok(device) = crate::test_support::open_backend(&catalog, backend) else {
                 continue;
             };
             let layout = match backend {
                 BackendName::Metal => Layout::Rows32,
-                BackendName::Cuda => Layout::Mma16,
+                BackendName::Cuda | BackendName::Hip => Layout::Mma16,
                 BackendName::Vulkan => Layout::Rows16,
                 BackendName::Cpu => Layout::Rows8,
             };

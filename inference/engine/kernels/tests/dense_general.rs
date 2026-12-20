@@ -264,7 +264,7 @@ fn mappings(
             },
         )
         .collect(),
-        seismic::BackendName::Cuda => [(0, 4, 2, 1), (1, 2, 1, 2), (0, 4, 4, 1)]
+        seismic::BackendName::Cuda | seismic::BackendName::Hip => [(0, 4, 2, 1), (1, 2, 1, 2), (0, 4, 4, 1)]
             .into_iter()
             .map(|(int8, ksplit, rotate, residency)| Mapping {
                 params: [

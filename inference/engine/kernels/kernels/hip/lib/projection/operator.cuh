@@ -241,6 +241,10 @@ template <class... Is> __host__ __device__ constexpr int empty_mask(Is... rows) 
     return mask;
 }
 
+template <int I> struct SegmentIndex {
+    static constexpr int value = I;
+};
+
 #if SEISMIC_PROJECTION_SEGMENTS
 // The weights segment `segment` serves, as the declaration groups them
 // (`project .. segmented`): the ABI prefix's, one or two, none past the last.
@@ -255,10 +259,6 @@ __host__ __device__ constexpr int declared_served(int segment) {
            : segment == 6 ? SEISMIC_SEGMENT_WEIGHTS_6
                           : SEISMIC_SEGMENT_WEIGHTS_7;
 }
-
-template <int I> struct SegmentIndex {
-    static constexpr int value = I;
-};
 
 // The segments of a projection: one epilogue each (`Os`), serving the weights
 // of `Ws` in segment order as the declaration groups them (`declared_served`),

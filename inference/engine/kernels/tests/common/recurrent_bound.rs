@@ -142,7 +142,8 @@ impl Native {
                     inverse: Inverse::Substitution,
                 })
             }
-            Native::Chunk(BackendName::Cuda) | Native::Prefill(BackendName::Cuda, _) => {
+            Native::Chunk(BackendName::Cuda | BackendName::Hip)
+            | Native::Prefill(BackendName::Cuda | BackendName::Hip, _) => {
                 Some(Pieces {
                     size: CUDA_CHUNK_PIECE,
                     operands: Operands::F16,
@@ -270,7 +271,7 @@ impl Functions {
     fn log(&self, v: f64) -> f64 {
         let ulp = 2.0 * U;
         match self.backend {
-            BackendName::Cpu | BackendName::Cuda => ulp * v.ln(),
+            BackendName::Cpu | BackendName::Cuda | BackendName::Hip => ulp * v.ln(),
             BackendName::Metal => 4.0 * ulp * v.ln(),
             BackendName::Vulkan => 1.0 / 2_097_152.0,
         }

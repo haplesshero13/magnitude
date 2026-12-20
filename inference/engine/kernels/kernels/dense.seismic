@@ -820,23 +820,9 @@ projection dense for hip:
     let SEG_NON_INT8_ANY = min(1, sum(W, min(1, N) * (1 - max(form(W, INT8), min(1, dense_bytes(W) / 2) * (1 - min(1, dense_bytes(W) / 4)))))) for segmented
     let SEG_MIXED_INT8 = SEG_INT8_ANY * SEG_NON_INT8_ANY for segmented
     let SEG_MIXED_INT8 = 0 for paired | single
-    # The shared bytes that bound the int8 / dense GEMM's layout of the weights,
-    # the most of any active one's (`projection::GemmShape::LAYOUT_BYTES` of the
-    # 128-row band, `LargeGemm`: 2 stages, 8 warps of one weight tile each), 0
-    # for a weight the path does not take; the GEMM traps where its layout
-    # exceeds what its launch declares. For dense weights (`W::DENSE`), zero
-    # weight codes, records, or coefficients are staged in SMEM (`2 * 128 * 144`
-    # bytes for activations alone). Per stage (INT8): the activation rows (128
-    # rows of 64 codes at a pitch of 80 bytes, then each row's two 16-byte
-    # groups) and 8 tiles' codes of one k-block (16 rows of the weight's code
-    # planes' bytes of 64 values); per record buffer (two): 128 rows'
-    # coefficient records of a 256-code superblock (the coefficient planes'
-    # bytes of it in whole words, the record in whole 16 bytes); per warp:
-    # its 16 rows' coefficients of a k-block (`GemmShape::COEF_ROW`: a scale,
-    # with a bias or local code where the weight has either, so one word a
-    # group only under direct coefficients without a bias, for each group of
-    # the k-block, in whole 16 bytes). Each term is the GEMM's own or more.
-    let BLOCKS2_LAYOUT = most(W, min(1, N) * (form(W, INT8) * (2 * (128 * 96 + 8 * 16 * row_bytes(W, codes, 64)) + 2 * 128 * 16 * ceil_div(row_bytes(W, coefficients, 256), 16) + 8 * 16 * 16 * ceil_div(4 * (64 / max(1, min(axis(W, COEFF_GROUP), 64))) * (2 - (2 - axis(W, COEFF)) * (1 - min(1, axis(W, COEFF_BIAS)))), 16)) + (1 - form(W, INT8)) * min(1, dense_bytes(W)) * ((2 - SERVED) * (1 - min(1, dense_bytes(W) / 4)) * (2 * (64 * 128 + 128 * 128)) + (1 - (2 - SERVED) * (1 - min(1, dense_bytes(W) / 4))) * (2 * 128 * 144))))
+    # HIP stages 1 k-block and 1 record buffer (synchronous global->LDS loads
+    # fit within AMD's 64 KiB LDS per workgroup).
+    let BLOCKS2_LAYOUT = most(W, min(1, N) * (form(W, INT8) * ((128 * 96 + 8 * 16 * row_bytes(W, codes, 64)) + 128 * 16 * ceil_div(row_bytes(W, coefficients, 256), 16) + 8 * 16 * 16 * ceil_div(4 * (64 / max(1, min(axis(W, COEFF_GROUP), 64))) * (2 - (2 - axis(W, COEFF)) * (1 - min(1, axis(W, COEFF_BIAS)))), 16)) + (1 - form(W, INT8)) * min(1, dense_bytes(W)) * ((2 - SERVED) * (1 - min(1, dense_bytes(W) / 4)) * (64 * 128 + 128 * 128) + (1 - (2 - SERVED) * (1 - min(1, dense_bytes(W) / 4))) * (128 * 144))))
     params (arithmetic INT8 in [0, 1] default greatest where INT8 == 0 or (ORDERED_ANY == 0 and G == 1 and each(W, form(W, INT8) == 1) and agree(W, form(W, S8_ENTRIES))) reference 0 for paired | single,
         arithmetic INT8 in [0, 1] default greatest where INT8 == 0 or (ORDERED_ANY == 0 and PARTED == 0 and any(W, N > 0 and form(W, INT8) == 1) and (each(W, N == 0 or form(W, INT8) == 0 or form(W, S8_ENTRIES) == 0) or each(W, N == 0 or form(W, INT8) == 0 or form(W, S8_ENTRIES) == 1))) reference 0 for segmented,
         arithmetic K64 in [0, 1] default greatest where K64 == 0 or (INT8 == 1 and PLANES == 0 and each(W, form(W, INT8) == 1 and (axis(W, COEFF_GROUP) >= 64 or form(W, INT8_LOCAL) == 1))) reference 0 for paired | single,
@@ -956,13 +942,13 @@ projection dense for hip:
         reads (INT8, K64, OPERAND)
         threadgroups (PARTED * DENSE16_SAME * ceil_div(sum(W, N), 128) + (1 - PARTED * DENSE16_SAME) * tiles(W, ceil_div(ceil_div(N, 16), 8)), 1, ZSPLIT * G)
         threads_per_threadgroup (256, 1, 1)
-        shared_bytes (3 * (64 * 144 + max(PACKED_ANY * SERVED * 10240, DENSE16_SINGLE_ANY * 16384)) + PACKED_ANY * SERVED * 2048)
+        shared_bytes (64 * 144 + max(PACKED_ANY * SERVED * 10240, DENSE16_SINGLE_ANY * 16384) + PACKED_ANY * SERVED * 2048)
     launch gemm when ORDERED_ANY == 0 and M > 64 and PLANES == 0:
         params (ROTATE in [2, 1, 4] default least where (ROTATE == 1 and INT8 == 0 and SERVED == 1 and DENSE16_ALL == 1 and device.fp4_mma == 1 and device.units > 64 and device.shared_bytes_per_group >= 98304 and tiles(W, ceil_div(ceil_div(N, 16), 8)) >= 16) or ROTATE == 2, BLOCKS in [1, 2] default greatest where BLOCKS == 1 or (INT8 == 0 and SERVED == 1 and DENSE_ALL == 1 and (DENSE16_ALL == 1 or DENSE16_ANY == 0) and BLOCKS2_LAYOUT <= HALF_SM_SHARED and (DENSE16_ALL == 0 or device.fp4_mma == 0 or device.shared_bytes_per_group < 98304 or device.units <= 64 or tiles(W, ceil_div(ceil_div(N, 16), 8)) < 16)))
         reads (INT8, K64, OPERAND)
         threadgroups (PARTED * DENSE16_SAME * ceil_div(sum(W, N), 128) + (1 - PARTED * DENSE16_SAME) * tiles(W, ceil_div(ceil_div(N, 16), 8)), ceil_div(M, 128 - 64 * (BLOCKS - 1) * (1 - INT8) * (2 - SERVED) * DENSE16_ALL), ZSPLIT * G)
         threads_per_threadgroup (256, 1, 1)
-        shared_bytes ((2 - BLOCKS) * max((1 - INT8) * DENSE16_SINGLE_ANY * (1 - min(1, 98303 / device.shared_bytes_per_group)) * 98304, 2 * (128 * 144 + max(PACKED_ANY * SERVED * 10240, DENSE16_SINGLE_ANY * 16384)) + PACKED_ANY * SERVED * 2048) + (BLOCKS - 1) * BLOCKS2_LAYOUT)
+        shared_bytes ((2 - BLOCKS) * max((1 - INT8) * DENSE16_SINGLE_ANY * (1 - min(1, 98303 / device.shared_bytes_per_group)) * 98304, 128 * 144 + max(PACKED_ANY * SERVED * 10240, DENSE16_SINGLE_ANY * 16384) + PACKED_ANY * SERVED * 2048) + (BLOCKS - 1) * BLOCKS2_LAYOUT)
     launch finalize for single when ORDERED_ANY == 0 and M > GEMV_ROWS and M <= 512 and SPLIT > 1 and PLANES == 0:
         reads (SPLIT)
         threadgroups (ceil_div(M * N, 256), 1, G)

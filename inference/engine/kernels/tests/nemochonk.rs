@@ -30,9 +30,12 @@ use seismic_lang::{
 };
 
 fn devices() -> Vec<Device> {
-    use BackendName::{Cpu, Cuda, Metal, Vulkan};
-    let accelerator = if cfg!(target_os = "macos") { Metal } else { Cuda };
-    seismic_native_tests::first_and_cpu(&[accelerator], &[Metal, Cuda, Vulkan, Cpu])
+    use BackendName::{Cpu, Cuda, Hip, Metal, Vulkan};
+    if cfg!(target_os = "macos") {
+        seismic_native_tests::first_and_cpu(&[Metal], &[Metal, Cuda, Hip, Vulkan, Cpu])
+    } else {
+        seismic_native_tests::first_and_cpu(&[Cuda, Hip], &[Metal, Cuda, Hip, Vulkan, Cpu])
+    }
 }
 
 fn is_cpu(device: &Device) -> bool {

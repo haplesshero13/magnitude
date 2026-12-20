@@ -327,7 +327,7 @@ impl Form {
                 },
                 weight: staged(Float::F16),
             },
-            BackendName::Cuda => Form {
+            BackendName::Cuda | BackendName::Hip => Form {
                 activation: Staging::Exact,
                 weight: match dense {
                     Some(float) => float.staged_as(act),
@@ -489,7 +489,7 @@ impl Library {
                 rsqrt: 2.0 * ulp,
                 exp: 4.0 * ulp,
             },
-            BackendName::Cuda => Library {
+            BackendName::Cuda | BackendName::Hip => Library {
                 divide: u,
                 rsqrt: 2.0 * ulp,
                 exp: 2.0 * ulp,

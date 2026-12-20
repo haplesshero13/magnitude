@@ -269,7 +269,11 @@ impl std::error::Error for HiprtcError {}
 /// Options fixed for every native HIP formation. Numerics-changing defaults
 /// are pinned to IEEE-preserving values (`-ffp-contract=off`); kernels use
 /// explicit `__fmaf_rn` where their numerical contract allows.
-pub const COMPILE_OPTIONS: &[&str] = &["-std=c++17", "-ffp-contract=off"];
+pub const COMPILE_OPTIONS: &[&str] = &[
+    "-std=c++17",
+    "-ffp-contract=off",
+    "-Wno-pragma-once-outside-header",
+];
 
 /// Everything about one HIPRTC formation that determines its HSACO output
 /// besides the source: the compiler release, the offload architecture, and the
@@ -305,11 +309,27 @@ impl std::fmt::Display for Formation {
 }
 
 /// Guaranteed architecture macros defined during HIP device compilation.
-pub const ARCHITECTURE_MACROS: [&str; 1] = ["__HIP_DEVICE_COMPILE__"];
+pub const ARCHITECTURE_MACROS: [&str; 5] = [
+    "__HIP_DEVICE_COMPILE__",
+    "__GFX9__",
+    "__GFX10__",
+    "__GFX11__",
+    "__GFX12__",
+];
 
-/// [`ARCHITECTURE_MACROS`] values for HIP device compilation.
-pub fn architecture_macros() -> Vec<(&'static str, u32)> {
-    vec![("__HIP_DEVICE_COMPILE__", 1)]
+/// [`ARCHITECTURE_MACROS`] as `gcn_arch`'s HIPRTC target defines them.
+pub fn architecture_macros(gcn_arch: &str) -> Vec<(&'static str, u32)> {
+    let mut macros = vec![("__HIP_DEVICE_COMPILE__", 1)];
+    if gcn_arch.starts_with("gfx12") {
+        macros.push(("__GFX12__", 1));
+    } else if gcn_arch.starts_with("gfx11") {
+        macros.push(("__GFX11__", 1));
+    } else if gcn_arch.starts_with("gfx10") {
+        macros.push(("__GFX10__", 1));
+    } else if gcn_arch.starts_with("gfx9") {
+        macros.push(("__GFX9__", 1));
+    }
+    macros
 }
 
 /// A compiled HSACO code object and the formation that produced it.
@@ -444,11 +464,14 @@ impl Hiprtc {
                 })
             })
             .collect::<Result<_, _>>()?;
+        let mut seen = std::collections::HashSet::with_capacity(expr_c.len());
         for expr in &expr_c {
-            self.check(
-                unsafe { (self.add_name_expression)(owned.1, expr.as_ptr()) },
-                "add name expression",
-            )?;
+            if seen.insert(expr.as_bytes()) {
+                self.check(
+                    unsafe { (self.add_name_expression)(owned.1, expr.as_ptr()) },
+                    "add name expression",
+                )?;
+            }
         }
 
         let arch_opt =
@@ -477,12 +500,14 @@ impl Hiprtc {
             let mut log = vec![0u8; size.max(1)];
             unsafe { (self.log)(owned.1, log.as_mut_ptr().cast()) };
             let end = log.iter().position(|b| *b == 0).unwrap_or(log.len());
+            let raw_log = String::from_utf8_lossy(&log[..end]);
+            let trimmed = raw_log.trim();
             return Err(HiprtcError::Compilation {
-                log: format!(
-                    "{}\n{}",
-                    self.describe(status),
-                    String::from_utf8_lossy(&log[..end])
-                ),
+                log: if trimmed.is_empty() {
+                    self.describe(status)
+                } else {
+                    format!("{trimmed}\n({})", self.describe(status))
+                },
             });
         }
 

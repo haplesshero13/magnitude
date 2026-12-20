@@ -624,8 +624,8 @@ __device__ __forceinline__ void gate_warp(const Inputs &in, const u8 *mixed, con
     const int gate_fn = static_cast<int>(SEISMIC_PARAM_GATE_FUNCTION);
     const u64 out_base = static_cast<u64>(row) * SEISMIC_RESULT_0_STRIDE_0 +
                          static_cast<u64>(head) * SEISMIC_RESULT_0_STRIDE_1;
-    if constexpr (DV % 32 == 0) {
-        constexpr int CPL_V = DV / 32;
+    if constexpr (DV % 32 == 0 && DV >= 32) {
+        constexpr int CPL_V = DV >= 32 ? DV / 32 : 1;
         const int col0 = lane * CPL_V;
         float values[CPL_V];
         if (covered) {

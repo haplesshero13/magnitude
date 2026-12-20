@@ -6,6 +6,7 @@ use crate::devices::OpenError;
 use crate::driver::{self, Allocation, AllocationLimits, Storage};
 use crate::memory::DeviceStores;
 use seismic_compiler::errors::ExecutionError;
+use seismic_compiler::executable::DeviceService as _;
 use seismic_compiler::prepared::DeviceIdentity;
 use seismic_topology::{Contract, ExecutorSelector};
 use std::any::Any;
@@ -80,7 +81,7 @@ impl HipOpened {
             || {
                 let mut last_error = None;
                 for &kind in kinds {
-                    match self.service.allocate_kind(kind, bytes, alignment, entry) {
+                    match self.service.allocate(kind, bytes, alignment, entry) {
                         Ok(buffer) => {
                             let storage: Box<dyn Storage> = Box::new(HipStorage {
                                 service: self.service.clone(),
@@ -173,7 +174,7 @@ impl Storage for HipStorage {
     }
 
     fn host_address(&self) -> Option<std::ptr::NonNull<u8>> {
-        self.buffer.host_address()
+        self.service.host_address(&self.buffer)
     }
 }
 

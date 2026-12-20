@@ -33,3 +33,9 @@ fn every_metal_entry_forms() {
 fn every_cuda_entry_forms() {
     every_entry_forms(BackendName::Cuda);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn every_hip_entry_forms() {
+    every_entry_forms(BackendName::Hip);
+}

@@ -126,8 +126,8 @@ pub fn progress(line: std::fmt::Arguments) {
 /// Every available backend's device, the CPU's included, or the backend
 /// the runner requests ([`devices`]): for a test every backend runs.
 pub fn every_device() -> Vec<seismic::Device> {
-    use seismic::BackendName::{Cpu, Cuda, Metal, Vulkan};
-    devices(&[Cpu, Metal, Cuda, Vulkan])
+    use seismic::BackendName::{Cpu, Cuda, Hip, Metal, Vulkan};
+    devices(&[Cpu, Metal, Cuda, Hip, Vulkan])
 }
 
 /// A DeviceOnly granule pool of `device`, of 1 MiB granules in 4 MiB

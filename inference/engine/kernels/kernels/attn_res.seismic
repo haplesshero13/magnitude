@@ -469,7 +469,7 @@ native message_gate_mix_norm for hip from "hip/message_gate_mix_norm.hip":
     launch message_gate_mix_norm_fused when K > 0 and dense_bytes(A) == 2 and dense_kind(A) == dense_kind(W) and K % 16 == 0 and H <= 2560:
         threadgroups (Q, min(ceil_div(M, 16), 65535), 1)
         threads_per_threadgroup (512, 1, 1)
-        shared_bytes (95232)
+        shared_bytes (60416)
     launch message_gate_mix_norm_fused when K > 0 and (dense_bytes(A) != 2 or dense_kind(A) != dense_kind(W) or K % 16 != 0 or H > 2560):
         threadgroups (Q, min(ceil_div(M, 16), 65535), 1)
         threads_per_threadgroup (512, 1, 1)

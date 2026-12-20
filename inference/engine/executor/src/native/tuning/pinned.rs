@@ -338,7 +338,11 @@ mod tests {
         // own search, so the key follows the declaration's statics) and
         // the parameter its call site fixes.
         let at = |entry: &'static str, implementation: &NativeImplementation, fixed: (&str, u64)| {
-            let statics = implementation.search_statics(&[]).unwrap().expect("the implementation admits some statics");
+            let statics = implementation
+                .at_device(&seismic::device::BackendFloor(implementation.backend))
+                .search_statics(&[])
+                .unwrap()
+                .expect("the implementation admits some statics");
             let statics = statics.statics().iter().map(|(name, &value)| (name.as_str(), value)).collect::<Vec<_>>();
             key(entry, &statics, &[fixed])
         };

@@ -255,16 +255,11 @@ driver! {
         device_properties_r0600: unsafe extern "C" fn(*mut c_void, c_int) -> ResultCode => "hipGetDevicePropertiesR0600",
         device_get_stream_priority_range: unsafe extern "C" fn(*mut c_int, *mut c_int) -> ResultCode => "hipDeviceGetStreamPriorityRange",
         stream_create_with_priority: unsafe extern "C" fn(*mut Handle, c_uint, c_int) -> ResultCode => "hipStreamCreateWithPriority",
-        #[allow(dead_code)]
-        stream_begin_capture: unsafe extern "C" fn(Handle, c_int) -> ResultCode => "hipStreamBeginCapture",
-        #[allow(dead_code)]
-        stream_end_capture: unsafe extern "C" fn(Handle, *mut Handle) -> ResultCode => "hipStreamEndCapture",
         graph_add_batch_mem_op_node: unsafe extern "C" fn(*mut Handle, Handle, *const Handle, usize, *const BatchMemOpNodeParams) -> ResultCode => "hipGraphAddBatchMemOpNode",
         graph_exec_batch_mem_op_node_set_params: unsafe extern "C" fn(Handle, Handle, *const BatchMemOpNodeParams) -> ResultCode => "hipGraphExecBatchMemOpNodeSetParams",
         stream_batch_mem_op: unsafe extern "C" fn(Handle, c_uint, *mut StreamMemOp, c_uint) -> ResultCode => "hipStreamBatchMemOp",
         device_get_p2p_attribute: unsafe extern "C" fn(*mut c_int, c_int, c_int, c_int) -> ResultCode => "hipDeviceGetP2PAttribute",
         graph_add_event_wait_node: unsafe extern "C" fn(*mut Handle, Handle, *const Handle, usize, Handle) -> ResultCode => "hipGraphAddEventWaitNode",
-        device_luid: unsafe extern "C" fn(*mut c_char, *mut c_uint, c_int) -> ResultCode => "hipDeviceGetLuid",
         graph_create: unsafe extern "C" fn(*mut Handle, c_uint) -> ResultCode => "hipGraphCreate",
         graph_add_kernel_node: unsafe extern "C" fn(*mut Handle, Handle, *const Handle, usize, *const KernelNodeParams) -> ResultCode => "hipGraphAddKernelNode",
         graph_instantiate: unsafe extern "C" fn(*mut Handle, Handle, u64) -> ResultCode => "hipGraphInstantiateWithFlags",
@@ -1229,11 +1224,11 @@ const EVENT_BLOCKING_SYNC: c_uint = 0x1;
 const EVENT_DISABLE_TIMING: c_uint = 0x2;
 
 impl Event {
-    pub fn new(context: &Arc<Context>) -> Result<Self, DriverError> {
+    pub(crate) fn new(context: &Arc<Context>) -> Result<Self, DriverError> {
         Self::with_flags(context, EVENT_BLOCKING_SYNC)
     }
 
-    pub fn stamp(context: &Arc<Context>) -> Result<Self, DriverError> {
+    pub(crate) fn stamp(context: &Arc<Context>) -> Result<Self, DriverError> {
         Self::with_flags(context, 0)
     }
 
@@ -1267,7 +1262,7 @@ impl Event {
         &self.context
     }
 
-    pub fn record(&self, stream: &Stream) -> Result<(), DriverError> {
+    pub(crate) fn record(&self, stream: &Stream) -> Result<(), DriverError> {
         assert!(
             Arc::ptr_eq(&self.context, stream.context()),
             "Event::record precondition: event and stream belong to one opened HIP context"

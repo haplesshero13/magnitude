@@ -67,7 +67,7 @@ constexpr int MMA_THREADS = WARPS * COLUMNS * 32;
 // K/V operand stages in flight: the entry's ATTENTION_STAGES (2 for prefill;
 // decode, with few blocks per SM, tunes deeper pipelines).
 constexpr int STAGES = ATTENTION_STAGES;
-static_assert(STAGES >= 2 && 1 + 2 * STAGES < 16, "stages fit the named barriers");
+static_assert(STAGES >= 1 && 1 + 2 * STAGES < 16, "stages fit the named barriers");
 // The entry's ATTENTION_Q_REGISTERS: the query fragments stay in registers
 // (heads up to 256 columns), so the query tile's shared memory is free for the
 // K/V stages and blocks of more warps fit.
@@ -2271,7 +2271,7 @@ __device__ __forceinline__ void attend(const Inputs &in, const History &history,
             Step fetch = first_step();
             int fetch_piece = 0;
 #ifdef ATTENTION_AFFINE_HISTORY
-            if constexpr (INLINE && SPLIT_SCORES) {
+            if constexpr (INLINE && SPLIT_SCORES && STAGES >= 2) {
                 // One code stage: unit i's codes land, are decoded into operand
                 // stage i % STAGES, and unit i + 1's copy is issued into the
                 // freed code stage before unit i's products. The block barrier

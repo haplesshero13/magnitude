@@ -53,6 +53,17 @@ __device__ __forceinline__ u32 prmt(u32 a, u32 b, u32 selector) {
     return __byte_perm(a, b, selector);
 }
 
+// Reserve the high bit of each byte to prevent carries or borrows across lanes.
+__device__ __forceinline__ u32 add_bytes(u32 a, u32 b) {
+    constexpr u32 high = 0x80808080u;
+    return ((a & ~high) + (b & ~high)) ^ ((a ^ b) & high);
+}
+
+__device__ __forceinline__ u32 sub_bytes(u32 a, u32 b) {
+    constexpr u32 high = 0x80808080u;
+    return ((a | high) - (b & ~high)) ^ ((a ^ ~b) & high);
+}
+
 typedef _Float16 f16x2_t __attribute__((ext_vector_type(2)));
 
 __device__ __forceinline__ u32 fma_rn_f16x2(u32 a, u32 b, u32 c) {
@@ -2274,11 +2285,11 @@ struct GridCodes {
         u32 v = bytes;
         if constexpr (SIGNS != SEISMIC_GRID_SIGNS_NONE) {
             const u32 negate = sign_bytes(signs_ & 15u);
-            v = __vsub4(v ^ negate, negate);
+            v = sub_bytes(v ^ negate, negate);
         }
         if constexpr (DELTA >= 0) {
             constexpr u32 KEEP = ((0xFFu << DELTA) & 0xFFu) * 0x01010101u;
-            v = __vadd4((v << DELTA) & KEEP, delta ? 0xFFFFFFFFu : 0x01010101u);
+            v = add_bytes((v << DELTA) & KEEP, delta ? 0xFFFFFFFFu : 0x01010101u);
         }
         return v;
     }
@@ -2436,7 +2447,7 @@ template <class G> struct GridPlanes {
         const u32 m3 = G::template lanes<Src>(raw.g8, 2 * step + 1, raw.t, s3);
         const u32 x = (m0 & 0xFFFFu) | (m1 << 16), y = (m2 & 0xFFFFu) | (m3 << 16);
         const u32 mx = sign_bytes((s0 & 3u) | ((s1 & 3u) << 2)), my = sign_bytes((s2 & 3u) | ((s3 & 3u) << 2));
-        const u32 sx = __vsub4(x ^ mx, mx), sy = __vsub4(y ^ my, my);
+        const u32 sx = sub_bytes(x ^ mx, mx), sy = sub_bytes(y ^ my, my);
         low = prmt(sx, sy, 0x6420u);
         high = prmt(sx, sy, 0x7531u);
     }
@@ -2684,7 +2695,7 @@ template <class G> struct GridPlanes {
                     // only 3 values per delta bit; select BF16/F16 bytes directly
                     // via PRMT without s8-to-float FMAs.
                     const u32 bytes = G::points::template half<Src>(entry, h);
-                    const u32 c = __vadd4(bytes, 0x01010101u);
+                    const u32 c = add_bytes(bytes, 0x01010101u);
                     const u32 p01 = (c & 0x0303u) * 0x11u + 0x4040u;
                     const u32 p23 = (c >> 16) * 0x11u + 0x4040u;
                     const bool d = ((entry >> G::delta_bit()) & 1u) != 0u;
@@ -3115,8 +3126,8 @@ template <class G, class K> struct Records {
             if constexpr (G::magnitudes()) {
                 table.points[i] = magnitude_codes(point.x) | (magnitude_codes(point.y) << 16);
             } else {
-                const u32 c0 = __vadd4(point.x, 0x01010101u);
-                const u32 c1 = __vadd4(point.y, 0x01010101u);
+                const u32 c0 = add_bytes(point.x, 0x01010101u);
+                const u32 c1 = add_bytes(point.y, 0x01010101u);
                 const u32 lo = (c0 & 3u) | ((c0 >> 6) & 0xCu) | ((c0 >> 12) & 0x30u) | ((c0 >> 18) & 0xC0u);
                 const u32 hi = (c1 & 3u) | ((c1 >> 6) & 0xCu) | ((c1 >> 12) & 0x30u) | ((c1 >> 18) & 0xC0u);
                 table.points[i] = u16(lo | (hi << 8));

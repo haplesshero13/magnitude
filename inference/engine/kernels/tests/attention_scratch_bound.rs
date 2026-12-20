@@ -91,6 +91,7 @@ fn metal_attention_scratch_bounds_at_deepseek_v41_take_a_moment() {
         // Metal's decode holds no form of 64 heads 512 wide (the prefill
         // entry attends V4.1's decode rows), so not every entry admits them.
         let Some(statics) = native
+            .at_device(&seismic::device::BackendFloor(native.backend))
             .search_statics(&fixed)
             .unwrap_or_else(|error| panic!("`{}`: {error}", entry.name))
         else {

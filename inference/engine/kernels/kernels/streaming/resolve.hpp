@@ -458,8 +458,8 @@ STREAMING_FN void streaming_resolve(STREAMING_DEVICE_READ routes, u64 routes0, u
         STREAMING_GROUP(STREAMING_RESOLVE_SOURCE(active_choices, c)) = fallback;
         STREAMING_GROUP(STREAMING_RESOLVE_SITE(active_choices, c)) = q < until ? 1 : 0;
     }
-#if defined(__CUDA_ARCH__)
-    // On discrete CUDA (`tiered != 0`), `DeviceTableMirror` holds `policy`
+#ifdef STREAMING_DEVICE_MIRROR
+    // On discrete CUDA/HIP (`tiered != 0`), `DeviceTableMirror` holds `policy`
     // and `map` words `0..5` in device VRAM synced before step launch.
     // The only concurrent writer to `map` during a step is `LinkMover`'s
     // Copy-Engine `MAP_STAGE` signal (word 5), so a system-scope acquire

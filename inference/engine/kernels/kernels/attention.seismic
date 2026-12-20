@@ -1144,7 +1144,7 @@ native attention_prefill for cuda from "cuda/attention_prefill.cu":
 
 native attention_prefill for hip from "hip/attention_prefill.hip":
     static (KV, G, P, S, I, U, F, NQ, N, NV, B, SK, RA, RT, RO, VK, KR, AB, KS)
-    params (arithmetic WARPS in [4, 2, 8, 1] default 4, arithmetic SPLIT_GROUPS in [32, 48, 96, 192, 256, 1, 512] default least where SPLIT_GROUPS >= device.units or SPLIT_GROUPS == 512, arithmetic STAGES in [2, 3] default 2,
+    params (arithmetic WARPS in [4, 2, 8, 1] default 4, arithmetic SPLIT_GROUPS in [32, 48, 96, 192, 256, 1, 512] default least where SPLIT_GROUPS >= device.units or SPLIT_GROUPS == 512, arithmetic STAGES in [1, 2, 3] default 1,
         arithmetic COLUMNS in [1, 2] default greatest where COLUMNS == 1 or (WIDTH > 256 and COLUMNS * WARPS * 32 <= device.max_group_threads and max(Q_BYTES, STAGES * 16 * (WIDTH + (1 - VK * (1 - min(1, WIDTH / 513))) * min(WIDTH, 512)) * 2) + COLUMNS * WARPS * 1024 + (65 + min(1, KS)) * 16 <= device.shared_bytes_per_group),
         QREG in [0, 1] default least where ATTEND_REGION + (65 + min(1, KS)) * 16 <= device.shared_bytes_per_group or QREG == 1)
     # The key partitions of a query tile: SPLIT_GROUPS over the query tiles
@@ -2081,7 +2081,7 @@ native attention_prefill_k8v4 for cuda from "cuda/attention_prefill_k8v4.cu":
 native attention_prefill_k8v4 for hip from "hip/attention_prefill_k8v4.hip":
     static (KV, G, P, S, I, U, F, NQ, N, NV, B, L, KC, KP, VC, VP, SK, RA, RT, RO, VK)
     params (arithmetic WARPS in [4, 2, 8] default greatest where WARPS == 4 or (WARPS == 8 and (2 * P + S) >= 128 and (2 * P + S) <= 256 and max(8 * 16 * (2 * P + S) * 2, 2 * 32 * 2 * (2 * P + S) * 2 + 2 * 32 * 14 * (2 * P + S) / 8) + 65 * 16 <= device.shared_bytes_per_group),
-        arithmetic SPLIT_GROUPS in [256, 1, 512] default least where SPLIT_GROUPS >= device.units or SPLIT_GROUPS == 512, arithmetic STAGES in [2, 3] default 2,
+        arithmetic SPLIT_GROUPS in [256, 1, 512] default least where SPLIT_GROUPS >= device.units or SPLIT_GROUPS == 512, arithmetic STAGES in [1, 2, 3] default 1,
         arithmetic COLUMNS in [1, 2] default greatest where COLUMNS == 1 or ((2 * P + S) > 256 and (COLUMNS * WARPS + 4) * 32 <= device.max_group_threads and max(WARPS * 16 * (2 * P + S) * 2, STAGES * 16 * ((2 * P + S) + min(2 * P + S, 512)) * 2) + 2 * COLUMNS * WARPS * 1024 + 65 * 16 <= device.shared_bytes_per_group),
         arithmetic PRODUCERS in [4, 0, 1, 2, 8] default least where (PRODUCERS == 0 and (2 * P + S) >= 128 and (2 * P + S) <= 256 and max(WARPS * 16 * (2 * P + S) * 2, 2 * 32 * 2 * (2 * P + S) * 2 + 2 * 32 * 14 * (2 * P + S) / 8) + 65 * 16 <= device.shared_bytes_per_group) or PRODUCERS == 4, form HISTORY_STAGE in [0, 1] default 0,
         QREG in [0, 1] default least where ATTEND_REGION + 65 * 16 <= device.shared_bytes_per_group or QREG == 1)

@@ -135,7 +135,7 @@ fn generate(engine: &ReadyEngine, tokens: usize) -> Result<(Vec<TokenId>, Finish
         output_capacity: 16,
         context_limit: usize::try_from(definition.decoder.context_limit)
             .map_err(|_| "context exceeds the host domain")?,
-        vocabulary: usize::try_from(definition.decoder.vocabulary)
+        vocabulary: usize::try_from(definition.decoder.active_vocabulary())
             .map_err(|_| "vocabulary exceeds the host domain")?,
         stop_tokens: host.tokenizer().stop_tokens().clone(),
         suppressed_tokens: host.tokenizer().suppressed_tokens().clone(),
