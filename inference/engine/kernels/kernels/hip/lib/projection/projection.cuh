@@ -4985,7 +4985,12 @@ __device__ __forceinline__ void gemm_segment(u8 *shared, const Rows &source, u32
     if constexpr (Operands::FP4 && !HOIST_ROW_GLOBAL_SMEM) {
         gemm_publish(acc, m0 + wm * (MI * 16), tile0 + wn * NJ, M, rows, RowGlobal<Rows, Epi>{source, K, epi}, row_max);
     } else {
-        gemm_publish_block<Shape, LAYOUT_BYTES, HOIST_ROW_GLOBAL_SMEM>(shared, fp4_row_global, block_live_rows, acc, m0,
+        constexpr int ROW_COALESCED_MIN =
+            (!CoalescedEpi<Epi>::SUPPORTED && CoalescedRowEpi<Epi>::SUPPORTED)
+                ? ((HOIST_ROW_GLOBAL_SMEM ? Shape::BM * 4 : 0) + Shape::BM * 256)
+                : 0;
+        constexpr int PUBLISH_BYTES = (LAYOUT_BYTES > ROW_COALESCED_MIN) ? LAYOUT_BYTES : ROW_COALESCED_MIN;
+        gemm_publish_block<Shape, PUBLISH_BYTES, HOIST_ROW_GLOBAL_SMEM>(shared, fp4_row_global, block_live_rows, acc, m0,
                                                                        tile0, M, rows, epi, row_max);
     }
 }
@@ -5584,7 +5589,10 @@ __device__ __forceinline__ void gemm_segment_s8(u8 *shared, const Rows &source, 
     }
     seismic_cp_async_wait<0>();
     constexpr int LAYOUT_BYTES = Shape::template LAYOUT_BYTES<WA, WB, true, false, false>;
-    gemm_publish_block<Shape, LAYOUT_BYTES, false>(shared, 1.0f, block_live_rows, acc, m0, tile0, M, rows, epi);
+    constexpr int ROW_COALESCED_MIN =
+        (!CoalescedEpi<Epi>::SUPPORTED && CoalescedRowEpi<Epi>::SUPPORTED) ? (Shape::BM * 256) : 0;
+    constexpr int PUBLISH_BYTES = (LAYOUT_BYTES > ROW_COALESCED_MIN) ? LAYOUT_BYTES : ROW_COALESCED_MIN;
+    gemm_publish_block<Shape, PUBLISH_BYTES, false>(shared, 1.0f, block_live_rows, acc, m0, tile0, M, rows, epi);
 }
 
 // ---------------------------------------------------------------------------
@@ -5802,8 +5810,13 @@ __device__ __forceinline__ void gemm_rows(u8 *shared, const Rows &source, u32 M,
     using ActiveShape = GemmActiveShape<Shape, WA, WB, S8, Operands>;
     // The launch declares at least this layout's bytes: the 16-bit bound, or
     // with two blocks an SM the weights' int8 layout bound
-    // (`dense.seismic`'s INT8_LAYOUT, under BLOCKS).
-    require_dynamic_shared(ActiveShape::template LAYOUT_BYTES<WA, WB, S8, Operands::FP4, Operands::MXFP8>);
+    // (`dense.seismic`'s INT8_LAYOUT, under BLOCKS), or BM * 256 for
+    // `CoalescedRowEpi` epilogues (e.g. `FusedS8Epi`, `CombineEpi`).
+    constexpr int BASE_LAYOUT = ActiveShape::template LAYOUT_BYTES<WA, WB, S8, Operands::FP4, Operands::MXFP8>;
+    constexpr int ROW_COALESCED_MIN =
+        (!CoalescedEpi<Epi>::SUPPORTED && CoalescedRowEpi<Epi>::SUPPORTED) ? (ActiveShape::BM * 256) : 0;
+    constexpr int REQUIRED_SHARED = (BASE_LAYOUT > ROW_COALESCED_MIN) ? BASE_LAYOUT : ROW_COALESCED_MIN;
+    require_dynamic_shared(REQUIRED_SHARED);
     if constexpr (S8)
         gemm_segment_s8<ActiveShape>(shared, source, M, K, nblock, rows, wa, wb, epi, part, parts);
     else
